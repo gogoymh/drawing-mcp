@@ -11,5 +11,6 @@
     "start": "node src/server.js",
     "test": "node --test test/"
   },
+  "repository": { "type": "git", "url": "git+ssh://git@github.com/gogoymh/drawing-mcp.git" },
   "license": "MIT"
 }
