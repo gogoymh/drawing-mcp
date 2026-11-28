@@ -68,6 +68,21 @@ Palette names (`red`, `sky`, `skin`, …), `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgba
 | `undo` | Step back (10 levels) |
 | `view_canvas` | See the canvas as a PNG (auto-upscaled for small canvases) |
 | `save_canvas` | Write a PNG file |
+| `save_timelapse` | Write the whole process, blank canvas to last stroke, as an animated GIF |
+
+## Benchmark: watch an agent paint
+
+Give an agent a picture query. It paints through this server, every stroke is recorded, and you get a timelapse GIF per query in one HTML gallery.
+
+```bash
+node bench/run.js --agent claude --query "a red apple on a wooden table"
+node bench/run.js --agent codex --queries bench/queries.json --parallel 4
+node bench/run.js --agent "gemini --mcp-config {mcp_config} -p {prompt}"   # any CLI
+```
+
+Each query gets a folder with `timelapse.gif`, `final.png`, `calls.jsonl` (every tool call) and `stats.json` (time, calls, steps, % painted, colors, errors, cost). `index.html` shows them side by side. `--agent scripted` paints a fixed scene with no LLM to check the pipeline.
+
+Recording works anywhere: set `DRAWING_MCP_RECORD=/some/dir` on the server and each drawing step lands in `/some/dir/frames/` as a PNG.
 
 ## Develop
 

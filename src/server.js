@@ -6,6 +6,7 @@ import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { TOOLS, DrawingBoard } from './tools.js';
 import { BRUSHES } from './canvas.js';
+import { Recorder } from './recorder.js';
 
 const SUPPORTED = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const SERVER_INFO = { name: 'drawing-mcp', title: 'Drawing MCP', version: '0.1.0' };
@@ -29,7 +30,7 @@ function drawPrompt({ subject, width, height } = {}) {
     '2. Plan the picture in layers: background, big shapes, details, highlights.',
     `3. For each layer pick a brush with select_brush (${Object.keys(BRUSHES).join(', ')}) and a color with select_color, then paint with draw_shape, stroke and fill.`,
     '4. Call view_canvas after each layer, compare with the subject, and fix mistakes (undo or paint over).',
-    '5. When it looks right, save_canvas to a .png file and report the path.',
+    '5. When it looks right, save_canvas to a .png file and report the path. save_timelapse saves the whole process as a GIF.',
   ].join('\n');
 }
 
@@ -48,6 +49,7 @@ export function startServer({ input = process.stdin, output = process.stdout, lo
 
   const board = new DrawingBoard({
     log,
+    recorder: new Recorder({ dir: process.env.DRAWING_MCP_RECORD, log }),
     elicit: async (message, requestedSchema) => {
       if (!clientCaps.elicitation) return null; // client has no form UI: the agent must ask the user
       log('asking the user for canvas setup via elicitation');

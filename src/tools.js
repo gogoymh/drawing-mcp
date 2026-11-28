@@ -3,6 +3,7 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { Canvas, BRUSHES, PALETTE, MAX_SIDE, parseColor } from './canvas.js';
 import { encodePNG } from './png.js';
+import { Recorder } from './recorder.js';
 
 const point = { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '[x, y] in pixels, origin top-left' };
 const points = { type: 'array', items: point };
@@ -108,7 +109,21 @@ export const TOOLS = [
     description: 'Save the canvas as a PNG file and return its absolute path.',
     inputSchema: { type: 'object', properties: { path: { type: 'string', description: 'Output file path, e.g. drawing.png' } }, required: ['path'] },
   },
+  {
+    name: 'save_timelapse',
+    description: 'Save the whole drawing process, from the blank canvas to the last stroke, as an animated GIF and return its absolute path.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Output file path, e.g. timelapse.gif' },
+        duration: { type: 'number', minimum: 1, maximum: 60, description: 'Playback seconds before the finished picture holds (default 8)' },
+      },
+      required: ['path'],
+    },
+  },
 ];
+
+const DRAWS = new Set(['new_canvas', 'stroke', 'draw_shape', 'fill', 'undo']);
 
 const text = (t) => ({ content: [{ type: 'text', text: t }] });
 const fail = (t) => ({ content: [{ type: 'text', text: t }], isError: true });
@@ -118,9 +133,10 @@ export class DrawingBoard {
   /**
    * @param {{ elicit?: (message: string, schema: object) => Promise<{action: string, content?: object} | null>, log?: (msg: string) => void }} opts
    */
-  constructor({ elicit, log } = {}) {
+  constructor({ elicit, log, recorder } = {}) {
     this.elicit = elicit;
     this.log = log || (() => {});
+    this.recorder = recorder || new Recorder({ log: this.log });
     this.canvas = null;
     this.subject = '';
     this.selectBrush({ brush: 'pen' });
@@ -149,10 +165,13 @@ export class DrawingBoard {
     const started = Date.now();
     try {
       const result = await this.dispatch(name, args || {});
+      if (DRAWS.has(name) && !result.isError && name !== 'stroke') this.recorder.frame(this.canvas);
       this.log(`tool ${name} ok in ${Date.now() - started}ms`);
+      this.recorder.call(name, args, !result.isError, Date.now() - started, result.isError ? result.content[0].text : undefined);
       return result;
     } catch (err) {
       this.log(`tool ${name} failed: ${err.message}`);
+      this.recorder.call(name, args, false, Date.now() - started, err.message);
       return fail(err.message);
     }
   }
@@ -173,7 +192,7 @@ export class DrawingBoard {
         const list = a.strokes || (a.points ? [a.points] : null);
         if (!list || !list.length) throw new Error('Pass points (one stroke) or strokes (several)');
         c.snapshot();
-        for (const s of list) c.stroke(s, this.brush, this.color);
+        for (const s of list) { c.stroke(s, this.brush, this.color); this.recorder.frame(c); }
         return text(`Drew ${list.length} stroke(s) with ${this.brushName}.`);
       }
       case 'draw_shape': return this.drawShape(a);
@@ -198,6 +217,14 @@ export class DrawingBoard {
         mkdirSync(dirname(out), { recursive: true });
         writeFileSync(out, encodePNG(c.width, c.height, c.data));
         return text(`Saved ${c.width}x${c.height} PNG to ${out}`);
+      }
+      case 'save_timelapse': {
+        if (!a.path) throw new Error('path is required');
+        const out = resolve(String(a.path));
+        const gif = this.recorder.gif({ duration: (a.duration ?? 8) * 1000 });
+        mkdirSync(dirname(out), { recursive: true });
+        writeFileSync(out, gif);
+        return text(`Saved a ${this.recorder.frames.length}-step timelapse GIF (${Math.round(gif.length / 1024)} KB) to ${out}`);
       }
       default: throw new Error(`Unknown tool "${name}"`);
     }
@@ -224,6 +251,7 @@ export class DrawingBoard {
       return fail('Canvas size is missing and this client cannot show a form. Ask the user for width, height and what to draw, then call new_canvas again with them.');
     }
     this.canvas = new Canvas(Math.round(+width), Math.round(+height), background ?? 'transparent');
+    this.recorder.reset();
     this.subject = subject ? String(subject) : '';
     return text(`Created a ${width}x${height} RGBA canvas${this.subject ? ` to draw "${this.subject}"` : ''}. Pick a brush (select_brush) and a color (select_color), then draw with stroke, draw_shape and fill. Check your work with view_canvas.`);
   }

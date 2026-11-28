@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 
 const SERVER = fileURLToPath(new URL('../src/server.js', import.meta.url));
 
-export async function connect({ capabilities = {}, onRequest } = {}) {
-  const proc = spawn(process.execPath, [SERVER], { stdio: ['pipe', 'pipe', 'pipe'] });
+export async function connect({ capabilities = {}, onRequest, env } = {}) {
+  const proc = spawn(process.execPath, [SERVER], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...env } });
   const pending = new Map();
   let id = 0;
   const send = (m) => proc.stdin.write(JSON.stringify(m) + '\n');

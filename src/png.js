@@ -29,7 +29,7 @@ function chunk(type, data) {
 }
 
 /** Encode RGBA pixels (length width*height*4) into a PNG buffer. */
-export function encodePNG(width, height, rgba) {
+export function encodePNG(width, height, rgba, level = 6) {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
@@ -44,7 +44,7 @@ export function encodePNG(width, height, rgba) {
   return Buffer.concat([
     SIGNATURE,
     chunk('IHDR', ihdr),
-    chunk('IDAT', deflateSync(raw, { level: 6 })),
+    chunk('IDAT', deflateSync(raw, { level })),
     chunk('IEND', Buffer.alloc(0)),
   ]);
 }
@@ -79,6 +79,7 @@ export function decodePNG(buf) {
     const f = raw[y * (stride + 1)];
     const src = y * (stride + 1) + 1;
     const row = y * stride;
+    if (f === 0) { out.set(raw.subarray(src, src + stride), row); continue; }
     for (let x = 0; x < stride; x++) {
       const a = x >= 4 ? out[row + x - 4] : 0;
       const b = y > 0 ? out[row - stride + x] : 0;
