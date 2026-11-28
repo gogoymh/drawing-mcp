@@ -5,6 +5,7 @@
 //   node bench/run.js --agent claude --query "a red apple on a wooden table"
 //   node bench/run.js --agent codex --queries bench/queries.json --size 384
 //   node bench/run.js --agent claude --agent codex --judge claude   # score final.png 1-10, average per agent
+//   node bench/run.js --rejudge bench/results/<run> --judge codex   # score the same pictures again, no redraw
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, resolve, dirname, basename } from 'node:path';
@@ -12,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { decodePNG } from '../src/png.js';
 import { timelapseGIF } from '../src/recorder.js';
 import { agentCommand, drawPrompt, mcpConfig } from './agents.js';
-import { judgeImage, averages } from './judge.js';
+import { judgeImage, averages, agreement } from './judge.js';
 
 const log = (m) => process.stderr.write(`[bench] ${m}\n`);
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -26,6 +27,7 @@ export function parseArgs(argv) {
     else if (k === '--queries') o.queries.push(...loadQueries(v()));
     else if (k === '--agent' || k === '-a') { const a = v(); o.agents.push(...(a.includes(' ') ? [a] : a.split(',').filter(Boolean))); }
     else if (k === '--judge' || k === '-j') o.judge = v();
+    else if (k === '--rejudge') o.rejudge = v();
     else if (k === '--judge-model') o.judgeModel = v();
     else if (k === '--judge-timeout') o.judgeTimeout = Number(v());
     else if (k === '--model' || k === '-m') o.model = v();
@@ -108,11 +110,29 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 
 const scoreClass = (n) => (n >= 7 ? 'ok' : n >= 4 ? 'mid' : 'bad');
 
-export function reportHTML({ agent, model, startedAt, runs, judge, byAgent }) {
+const signed = (n) => (n > 0 ? `+${n}` : String(n));
+
+/** "was 6 by claude (+2)" under a rejudged score. */
+function prevLine(r) {
+  if (!r.prev) return '';
+  const was = typeof r.prev.score === 'number' ? `${r.prev.score}/10` : 'no score';
+  const gap = typeof r.delta === 'number' ? ` <b class="${Math.abs(r.delta) >= 3 ? 'bad' : Math.abs(r.delta) >= 2 ? 'mid' : 'ok'}">${signed(r.delta)}</b>` : '';
+  return `<p class="score prev">was ${was} by ${esc(r.prev.judge || 'previous judge')}${gap}${r.prev.reason ? ` · ${esc(r.prev.reason)}` : ''}</p>`;
+}
+
+/** Header tile comparing the new judge with the previous one on the same pictures. */
+function agreementTile(a) {
+  if (!a) return '';
+  const [was, now] = a.judges;
+  if (!a.compared) return `<li><strong>-</strong>${esc(now)} vs ${esc(was)} · no picture scored by both</li>`;
+  return `<li class="agree"><strong>±${a.meanAbsDiff}</strong>${esc(now)} vs ${esc(was)} · mean gap over ${a.compared} · ${a.exact} same · ${a.within1} within 1 · max ${a.maxAbsDiff} · bias ${signed(a.bias)}</li>`;
+}
+
+export function reportHTML({ agent, model, startedAt, runs, judge, byAgent, agreement: agree, rejudgedAt }) {
   const multi = Object.keys(byAgent || {}).length > 1;
-  const score = (r) => !judge ? '' : typeof r.score === 'number'
+  const score = (r) => (!judge ? '' : typeof r.score === 'number'
     ? `<p class="score"><b class="${scoreClass(r.score)}">${r.score}/10</b> ${esc(r.reason || '')}</p>`
-    : `<p class="score"><b class="dim">no score</b> ${esc(r.judgeError ? r.judgeError.split(':')[0] : 'not judged')}</p>`;
+    : `<p class="score"><b class="dim">no score</b> ${esc(r.judgeError ? r.judgeError.split(':')[0] : 'not judged')}</p>`) + prevLine(r);
   const card = (r) => `
   <article>
     ${r.gif ? `<a href="${esc(r.dir)}/timelapse.gif"><img src="${esc(r.dir)}/timelapse.gif" alt="${esc(r.query)}" loading="lazy"></a>` : '<div class="empty">No drawing recorded</div>'}
@@ -142,16 +162,17 @@ img, .empty { display: block; width: 100%; aspect-ratio: 1; object-fit: contain;
 h2 { font-size: 16px; margin: 12px 14px 4px; }
 .meta { margin: 0 14px; color: var(--dim); font-size: 13px; }
 .ok { color: var(--ok); font-weight: 600; } .bad { color: var(--bad); font-weight: 600; }
-.score { margin: 4px 14px 6px; font-size: 13px; } .score b { margin-right: 4px; } .mid { color: var(--mid); font-weight: 600; } .dim { color: var(--dim); }
+.score { margin: 4px 14px 6px; font-size: 13px; } .prev { margin-top: -4px; color: var(--dim); } .prev b { margin: 0 2px; } .score b { margin-right: 4px; } .mid { color: var(--mid); font-weight: 600; } .dim { color: var(--dim); }
 .agent { font-weight: 600; color: var(--fg); }
 .scores { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; padding: 0; list-style: none; }
 .scores li { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px 14px; font-size: 13px; color: var(--dim); }
 .scores strong { display: block; font-size: 22px; color: var(--fg); letter-spacing: -0.02em; }
+.scores .agree { border-style: dashed; }
 .links { margin: 8px 14px 14px; display: flex; gap: 12px; font-size: 13px; }
 a { color: inherit; }
 </style></head><body>
-<header><h1>Drawing Bench</h1><p>${esc(agent)}${model ? ` (${esc(model)})` : ''} · ${done}/${runs.length} finished · ${esc(startedAt)}${judge ? ` · judged by ${esc(judge)}` : ''}</p>${judge ? `
-<ul class="scores">${Object.entries(byAgent || {}).map(([name, a]) => `<li><strong>${a.avgScore != null ? `${a.avgScore}/10` : '-'}</strong>${esc(name)} avg · ${a.judged}/${a.runs} judged</li>`).join('')}</ul>` : ''}</header>
+<header><h1>Drawing Bench</h1><p>${esc(agent)}${model ? ` (${esc(model)})` : ''} · ${done}/${runs.length} finished · ${esc(startedAt)}${judge ? ` · judged by ${esc(judge)}` : ''}${rejudgedAt ? ` · rejudged ${esc(rejudgedAt)}` : ''}</p>${judge ? `
+<ul class="scores">${Object.entries(byAgent || {}).map(([name, a]) => `<li><strong>${a.avgScore != null ? `${a.avgScore}/10` : '-'}</strong>${esc(name)} avg · ${a.judged}/${a.runs} judged</li>`).join('')}${agreementTile(agree)}</ul>` : ''}</header>
 <main>${runs.map(card).join('')}
 </main></body></html>
 `;
@@ -205,16 +226,69 @@ export async function runBench(o) {
   return { out, ...summary };
 }
 
+const VERDICT_KEYS = ['judge', 'score', 'reason', 'judgeError', 'prev', 'delta'];
+
+/**
+ * Score the final.png of a finished run again with another judge (or prompt) without redrawing.
+ * Each run keeps the old verdict as prev and the gap as delta; results.json, stats.json and index.html are rewritten.
+ */
+export async function rejudgeBench(o) {
+  const out = resolve(o.rejudge);
+  const file = join(out, 'results.json');
+  if (!existsSync(file)) throw new Error(`No results.json in ${out}`);
+  if (!o.judge) throw new Error('--rejudge needs --judge claude|codex|"cmd {image} {query}"');
+  const summary = JSON.parse(readFileSync(file, 'utf8'));
+  const runs = summary.runs || [];
+  const label = agentLabel(o.judge), wasJudge = summary.judge;
+  log(`rejudge ${runs.length} runs in ${out} with ${label}${wasJudge ? ` (was ${wasJudge})` : ''}`);
+  let next = 0;
+  const worker = async () => {
+    while (next < runs.length) {
+      const r = runs[next++], image = join(out, r.dir, 'final.png');
+      const prev = typeof r.score === 'number' || r.judgeError
+        ? { judge: r.judge || wasJudge, score: typeof r.score === 'number' ? r.score : null, ...(r.reason && { reason: r.reason }) } : undefined;
+      const verdict = existsSync(image)
+        ? await judgeImage(o.judge, { image, query: r.query, model: o.judgeModel, cwd: join(out, r.dir), timeoutSec: o.judgeTimeout })
+        : { judge: label, score: null, judgeError: 'no final.png to judge' };
+      for (const k of VERDICT_KEYS) delete r[k];
+      Object.assign(r, verdict, prev && { prev },
+        prev && typeof prev.score === 'number' && typeof verdict.score === 'number' && { delta: verdict.score - prev.score });
+      if (existsSync(join(out, r.dir))) writeFileSync(join(out, r.dir, 'stats.json'), JSON.stringify(r, null, 2));
+      log(`[${r.dir}] ${verdict.score != null ? `${verdict.score}/10` : verdict.judgeError}${prev ? ` (was ${prev.score ?? '-'}${r.delta != null ? `, ${signed(r.delta)}` : ''})` : ''}`);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(o.parallel, runs.length)) }, worker));
+  summary.judge = label;
+  if (o.judgeModel) summary.judgeModel = o.judgeModel; else delete summary.judgeModel;
+  summary.rejudgedAt = new Date().toISOString();
+  summary.byAgent = averages(runs);
+  if (runs.some((r) => r.prev)) summary.agreement = agreement(runs, [wasJudge || 'previous', label]); else delete summary.agreement;
+  const a = summary.agreement;
+  for (const [n, s] of Object.entries(summary.byAgent)) log(`${n}: avg ${s.avgScore ?? '-'}/10 over ${s.judged}/${s.runs} judged`);
+  if (a) log(`agreement ${a.judges.join(' vs ')}: mean gap ${a.meanAbsDiff ?? '-'} over ${a.compared}, ${a.within1} within 1, bias ${a.bias ?? '-'}`);
+  writeFileSync(file, JSON.stringify(summary, null, 2));
+  writeFileSync(join(out, 'index.html'), reportHTML(summary));
+  log(`report: ${join(out, 'index.html')}`);
+  return { out, ...summary };
+}
+
 const USAGE = `Usage: node bench/run.js [--agent claude|codex|scripted|"cmd {prompt} {mcp_config}"]... [--model M]
        [--query "..."]... [--queries file.json|file.txt] [--size 256] [--parallel 1] [--timeout 900] [--out dir]
        [--judge claude|codex|"cmd {image} {query}"] [--judge-model M] [--judge-timeout 180]
 Without --query it runs bench/queries.json. Repeat --agent (or a,b) to compare agents.
---judge has a vision model score each final.png against its query (1-10 and a one-line reason).`;
+       node bench/run.js --rejudge <results dir> --judge <judge> [--judge-model M] [--parallel 4]
+--judge has a vision model score each final.png against its query (1-10 and a one-line reason).
+--rejudge scores an earlier run's final.png files again (no redraw) and shows the gap to the previous judge.`;
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const o = parseArgs(process.argv.slice(2));
     if (o.help) { console.log(USAGE); process.exit(0); }
+    if (o.rejudge) {
+      const { out, runs } = await rejudgeBench(o);
+      console.log(join(out, 'index.html'));
+      process.exit(runs.some((r) => typeof r.score === 'number') ? 0 : 1);
+    }
     const { out, runs } = await runBench(o);
     console.log(join(out, 'index.html'));
     process.exit(runs.some((r) => r.ok) ? 0 : 1);
