@@ -4,24 +4,30 @@
 //
 //   node bench/run.js --agent claude --query "a red apple on a wooden table"
 //   node bench/run.js --agent codex --queries bench/queries.json --size 384
+//   node bench/run.js --agent claude --agent codex --judge claude   # score final.png 1-10, average per agent
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs';
-import { join, resolve, dirname } from 'node:path';
+import { join, resolve, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodePNG } from '../src/png.js';
 import { timelapseGIF } from '../src/recorder.js';
 import { agentCommand, drawPrompt, mcpConfig } from './agents.js';
+import { judgeImage, averages } from './judge.js';
 
 const log = (m) => process.stderr.write(`[bench] ${m}\n`);
 const HERE = dirname(fileURLToPath(import.meta.url));
 
 export function parseArgs(argv) {
-  const o = { agent: 'claude', queries: [], size: 256, timeout: 900, parallel: 1, model: undefined, out: undefined };
+  const o = { agents: [], queries: [], size: 256, timeout: 900, parallel: 1, model: undefined, out: undefined,
+    judge: undefined, judgeModel: undefined, judgeTimeout: 180 };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i], v = () => argv[++i];
     if (k === '--query' || k === '-q') o.queries.push(v());
     else if (k === '--queries') o.queries.push(...loadQueries(v()));
-    else if (k === '--agent' || k === '-a') o.agent = v();
+    else if (k === '--agent' || k === '-a') { const a = v(); o.agents.push(...(a.includes(' ') ? [a] : a.split(',').filter(Boolean))); }
+    else if (k === '--judge' || k === '-j') o.judge = v();
+    else if (k === '--judge-model') o.judgeModel = v();
+    else if (k === '--judge-timeout') o.judgeTimeout = Number(v());
     else if (k === '--model' || k === '-m') o.model = v();
     else if (k === '--size') o.size = Number(v());
     else if (k === '--timeout') o.timeout = Number(v());
@@ -31,6 +37,8 @@ export function parseArgs(argv) {
     else throw new Error(`Unknown option ${k}`);
   }
   if (!o.queries.length && !o.help) o.queries = loadQueries(join(HERE, 'queries.json'));
+  if (!o.agents.length) o.agents = ['claude'];
+  o.agent = o.agents.map(agentLabel).join(', ');
   return o;
 }
 
@@ -38,6 +46,9 @@ function loadQueries(file) {
   const text = readFileSync(file, 'utf8');
   return file.endsWith('.json') ? JSON.parse(text) : text.split('\n').map((l) => l.trim()).filter(Boolean);
 }
+
+/** Short name for an agent: 'claude', or the program name of a custom command template. */
+export const agentLabel = (a) => (a.includes(' ') ? basename(a.trim().split(/\s+/)[0]) : a);
 
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'query';
 
@@ -88,11 +99,18 @@ export function buildResult(dir) {
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
-export function reportHTML({ agent, model, startedAt, runs }) {
+const scoreClass = (n) => (n >= 7 ? 'ok' : n >= 4 ? 'mid' : 'bad');
+
+export function reportHTML({ agent, model, startedAt, runs, judge, byAgent }) {
+  const multi = Object.keys(byAgent || {}).length > 1;
+  const score = (r) => !judge ? '' : typeof r.score === 'number'
+    ? `<p class="score"><b class="${scoreClass(r.score)}">${r.score}/10</b> ${esc(r.reason || '')}</p>`
+    : `<p class="score"><b class="dim">no score</b> ${esc(r.judgeError ? r.judgeError.split(':')[0] : 'not judged')}</p>`;
   const card = (r) => `
   <article>
     ${r.gif ? `<a href="${esc(r.dir)}/timelapse.gif"><img src="${esc(r.dir)}/timelapse.gif" alt="${esc(r.query)}" loading="lazy"></a>` : '<div class="empty">No drawing recorded</div>'}
-    <h2>${esc(r.query)}</h2>
+    <h2>${esc(r.query)}</h2>${multi ? `
+    <p class="meta agent">${esc(r.agent)}</p>` : ''}${score(r)}
     <p class="meta"><span class="${r.ok ? 'ok' : 'bad'}">${r.ok ? 'done' : r.timedOut ? 'timed out' : `exit ${r.exitCode}`}</span>
       · ${(r.seconds).toFixed(0)}s · ${r.toolCalls} calls · ${r.steps ?? 0} steps${r.errors ? ` · ${r.errors} errors` : ''}</p>
     <p class="meta">${r.coverage ?? 0}% painted · ${r.colors ?? 0} colors · ${r.byTool?.view_canvas ?? 0} looks${r.costUsd != null ? ` · $${r.costUsd.toFixed(3)}` : ''}</p>
@@ -103,8 +121,8 @@ export function reportHTML({ agent, model, startedAt, runs }) {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Drawing Bench</title>
 <style>
-:root { --bg: #fafafa; --card: #fff; --fg: #111; --dim: #6b6b6b; --line: #e6e6e6; --ok: #0a7d3c; --bad: #c62828; }
-@media (prefers-color-scheme: dark) { :root { --bg: #0b0b0c; --card: #161618; --fg: #f2f2f2; --dim: #9a9a9a; --line: #2a2a2d; --ok: #4ade80; --bad: #f87171; } }
+:root { --bg: #fafafa; --card: #fff; --fg: #111; --dim: #6b6b6b; --line: #e6e6e6; --ok: #0a7d3c; --mid: #b26a00; --bad: #c62828; }
+@media (prefers-color-scheme: dark) { :root { --bg: #0b0b0c; --card: #161618; --fg: #f2f2f2; --dim: #9a9a9a; --line: #2a2a2d; --ok: #4ade80; --mid: #fbbf24; --bad: #f87171; } }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 header { padding: 40px 16px 8px; max-width: 1200px; margin: 0 auto; }
@@ -117,10 +135,16 @@ img, .empty { display: block; width: 100%; aspect-ratio: 1; object-fit: contain;
 h2 { font-size: 16px; margin: 12px 14px 4px; }
 .meta { margin: 0 14px; color: var(--dim); font-size: 13px; }
 .ok { color: var(--ok); font-weight: 600; } .bad { color: var(--bad); font-weight: 600; }
+.score { margin: 4px 14px 6px; font-size: 13px; } .score b { margin-right: 4px; } .mid { color: var(--mid); font-weight: 600; } .dim { color: var(--dim); }
+.agent { font-weight: 600; color: var(--fg); }
+.scores { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; padding: 0; list-style: none; }
+.scores li { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px 14px; font-size: 13px; color: var(--dim); }
+.scores strong { display: block; font-size: 22px; color: var(--fg); letter-spacing: -0.02em; }
 .links { margin: 8px 14px 14px; display: flex; gap: 12px; font-size: 13px; }
 a { color: inherit; }
 </style></head><body>
-<header><h1>Drawing Bench</h1><p>${esc(agent)}${model ? ` (${esc(model)})` : ''} · ${done}/${runs.length} finished · ${esc(startedAt)}</p></header>
+<header><h1>Drawing Bench</h1><p>${esc(agent)}${model ? ` (${esc(model)})` : ''} · ${done}/${runs.length} finished · ${esc(startedAt)}${judge ? ` · judged by ${esc(judge)}` : ''}</p>${judge ? `
+<ul class="scores">${Object.entries(byAgent || {}).map(([name, a]) => `<li><strong>${a.avgScore != null ? `${a.avgScore}/10` : '-'}</strong>${esc(name)} avg · ${a.judged}/${a.runs} judged</li>`).join('')}</ul>` : ''}</header>
 <main>${runs.map(card).join('')}
 </main></body></html>
 `;
@@ -131,18 +155,20 @@ export async function runBench(o) {
   const startedAt = new Date().toISOString();
   const out = resolve(o.out || join(HERE, 'results', startedAt.replace(/[:.]/g, '-').slice(0, 19)));
   mkdirSync(out, { recursive: true });
-  log(`agent ${o.agent}, ${o.queries.length} queries, ${o.size}px canvas -> ${out}`);
-  const runs = new Array(o.queries.length);
+  const agents = o.agents || [o.agent];
+  const jobs = agents.flatMap((agent) => o.queries.map((query, qi) => ({ agent, label: agentLabel(agent), query, qi })));
+  log(`agent ${agents.map(agentLabel).join(', ')}, ${o.queries.length} queries, ${o.size}px canvas${o.judge ? `, judge ${o.judge}` : ''} -> ${out}`);
+  const runs = new Array(jobs.length);
   let next = 0;
   const worker = async () => {
-    while (next < o.queries.length) {
-      const i = next++, query = o.queries[i];
-      const name = `${String(i + 1).padStart(2, '0')}-${slug(query)}`, dir = join(out, name);
+    while (next < jobs.length) {
+      const i = next++, { agent, label, query, qi } = jobs[i];
+      const name = `${agents.length > 1 ? `${slug(label)}-` : ''}${String(qi + 1).padStart(2, '0')}-${slug(query)}`, dir = join(out, name);
       mkdirSync(dir, { recursive: true });
       const mcpConfigPath = join(dir, 'mcp.json');
       writeFileSync(mcpConfigPath, JSON.stringify(mcpConfig(dir), null, 2));
       const prompt = drawPrompt(query, { width: o.size, height: o.size, outPng: join(dir, 'agent.png') });
-      const command = agentCommand(o.agent, { prompt, mcpConfigPath, recordDir: dir, model: o.model });
+      const command = agentCommand(agent, { prompt, mcpConfigPath, recordDir: dir, model: o.model });
       log(`[${name}] start: ${command.cmd}`);
       const res = await runAgent(command, { cwd: dir, timeoutSec: o.timeout });
       writeFileSync(join(dir, 'agent.log'), res.out);
@@ -150,24 +176,33 @@ export async function runBench(o) {
       try { stats = buildResult(dir); } catch (err) { log(`[${name}] build failed: ${err.message}`); stats = { toolCalls: 0, errors: 0, frames: 0, gif: null }; }
       let costUsd;
       try { costUsd = JSON.parse(res.out.trim().split('\n').pop()).total_cost_usd; } catch { /* not a claude JSON result */ }
-      const run = { query, dir: name, ok: res.code === 0 && !!stats.gif, exitCode: res.code, timedOut: res.timedOut,
-        seconds: Math.round(res.ms / 100) / 10, ...(costUsd != null && { costUsd }), ...stats };
+      let verdict = {};
+      if (o.judge && stats.gif) {
+        verdict = await judgeImage(o.judge, { image: join(dir, 'final.png'), query, model: o.judgeModel, cwd: dir, timeoutSec: o.judgeTimeout });
+        log(`[${name}] judge: ${verdict.score != null ? `${verdict.score}/10 ${verdict.reason}` : verdict.judgeError}`);
+      } else if (o.judge) verdict = { score: null, judgeError: 'no final.png to judge' };
+      const run = { agent: label, query, dir: name, ok: res.code === 0 && !!stats.gif, exitCode: res.code, timedOut: res.timedOut,
+        seconds: Math.round(res.ms / 100) / 10, ...(costUsd != null && { costUsd }), ...stats, ...verdict };
       writeFileSync(join(dir, 'stats.json'), JSON.stringify(run, null, 2));
       log(`[${name}] ${run.ok ? 'done' : 'failed'} in ${run.seconds}s: ${run.toolCalls} calls, ${run.steps ?? 0} steps, ${run.coverage ?? 0}% painted`);
       runs[i] = run;
     }
   };
   await Promise.all(Array.from({ length: Math.min(o.parallel, o.queries.length) }, worker));
-  const summary = { agent: o.agent, model: o.model, size: o.size, startedAt, runs };
+  const summary = { agent: agents.map(agentLabel).join(', '), agents: agents.map(agentLabel), model: o.model, size: o.size, startedAt,
+    ...(o.judge && { judge: agentLabel(o.judge), judgeModel: o.judgeModel }), byAgent: averages(runs), runs };
+  if (o.judge) for (const [a, s] of Object.entries(summary.byAgent)) log(`${a}: avg ${s.avgScore ?? '-'}/10 over ${s.judged}/${s.runs} judged`);
   writeFileSync(join(out, 'results.json'), JSON.stringify(summary, null, 2));
   writeFileSync(join(out, 'index.html'), reportHTML(summary));
   log(`report: ${join(out, 'index.html')}`);
   return { out, ...summary };
 }
 
-const USAGE = `Usage: node bench/run.js [--agent claude|codex|scripted|"cmd {prompt} {mcp_config}"] [--model M]
+const USAGE = `Usage: node bench/run.js [--agent claude|codex|scripted|"cmd {prompt} {mcp_config}"]... [--model M]
        [--query "..."]... [--queries file.json|file.txt] [--size 256] [--parallel 1] [--timeout 900] [--out dir]
-Without --query it runs bench/queries.json.`;
+       [--judge claude|codex|"cmd {image} {query}"] [--judge-model M] [--judge-timeout 180]
+Without --query it runs bench/queries.json. Repeat --agent (or a,b) to compare agents.
+--judge has a vision model score each final.png against its query (1-10 and a one-line reason).`;
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
