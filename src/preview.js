@@ -4,6 +4,8 @@
 // GET /state       { rev, width, height, subject, layers, brush, color }
 // GET /events      SSE stream: one "rev" event per change, one "feedback" event (unread count) per comment change
 // GET /feedback    the user's comments; POST /feedback {x, y, width?, height?, comment} adds one (JSON only)
+// GET /feedback/:id/before.png, /feedback/:id/after.png   crop of the comment area when it was left / when the agent resolved it
+// POST /feedback/:id/reopen   open a resolved comment again (JSON only)
 import { createServer } from 'node:http';
 import { encodePNG } from './png.js';
 
@@ -46,6 +48,11 @@ button{font:600 12px system-ui;border:0;border-radius:8px;padding:6px 12px;curso
 #fb li.done{color:var(--mute)}#fb li.done .c{text-decoration:line-through}#fb .n{font-weight:600;margin-right:4px}
 #fb .s{font-size:11px;color:var(--mute);margin-left:0}#fb .s.new{color:#ff3b30;font-weight:600}#fb .r{display:block;margin-top:4px;font-size:12px;color:var(--mute)}
 #hint{color:var(--mute);font-size:12px;margin:0 0 8px}
+#fb .cmp{display:flex;gap:6px;margin-top:8px}#fb figure{flex:1;margin:0;min-width:0}
+#fb figure img{display:block;width:100%;aspect-ratio:var(--ar,1);object-fit:contain;image-rendering:pixelated;border-radius:6px;border:1px solid var(--line);
+background:conic-gradient(var(--chk) 25%,var(--card) 0 50%,var(--chk) 0 75%,var(--card) 0) 0 0/8px 8px}
+#fb figcaption{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin-top:3px;text-align:center}
+#fb .re{margin-top:8px;width:100%;background:var(--card);border:1px solid var(--line)}#fb .re:hover{border-color:var(--acc);color:var(--acc)}
 @media (max-width:640px){main{flex-direction:column}aside{width:auto;border-left:0;border-top:1px solid var(--line)}#img{max-width:calc(100vw - 32px);max-height:60vh}#stage{padding:16px}}
 </style></head><body>
 <header id="hd"><span class="dot"></span><b>Drawing preview</b><span id="subj"></span><span id="meta">waiting for a canvas…</span></header>
@@ -75,8 +82,14 @@ items.forEach(f=>ov.appendChild(mark(f.box||f.point,f.id,f.resolved?'done':'')))
 function render(unread){$('badge').textContent=unread;$('badge').classList.toggle('on',unread>0);document.title=(unread?'('+unread+') ':'')+'Drawing preview';
 $('fb').replaceChildren(...items.slice().reverse().map(f=>{const li=document.createElement('li');li.className=f.resolved?'done':'';
 const n=document.createElement('span');n.className='n';n.textContent='#'+f.id;const c=document.createElement('span');c.className='c';c.textContent=f.comment;
-const s=document.createElement('span');s.className='s'+(f.read?'':' new');s.textContent=f.resolved?' · resolved':f.read?' · seen by agent':' · new';li.append(n,c,s);
-if(f.reply){const r=document.createElement('span');r.className='r';r.textContent='↳ '+f.reply;li.append(r)}return li}));drawMarks()}
+const s=document.createElement('span');s.className='s'+(f.read?'':' new');s.textContent=f.resolved?' · resolved':f.read?' · seen by agent':f.reopened?' · reopened':' · new';li.append(n,c,s);
+if(f.reply){const r=document.createElement('span');r.className='r';r.textContent='↳ '+f.reply;li.append(r)}
+if(f.resolved&&f.crop&&f.crop.after){li.append(compare(f));const b=document.createElement('button');b.className='re';b.textContent='Reopen';b.title='Not right yet? Send it back to the agent';b.onclick=()=>reopen(f.id,b);li.append(b)}return li}));drawMarks()}
+function compare(f){const d=document.createElement('div');d.className='cmp';d.style.setProperty('--ar',f.crop.width+'/'+f.crop.height);
+for(const w of ['before','after']){const fg=document.createElement('figure'),im=document.createElement('img'),cap=document.createElement('figcaption');
+im.alt=w+' #'+f.id;im.loading='lazy';im.src='feedback/'+f.id+'/'+w+'.png?v='+encodeURIComponent(f.resolvedAt||'');cap.textContent=w==='before'?'Before':'After';fg.append(im,cap);d.append(fg)}return d}
+async function reopen(id,b){b.disabled=true;try{const r=await fetch('feedback/'+id+'/reopen',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
+if(!r.ok){alert((await r.json()).error);return}loadFeedback()}finally{b.disabled=false}}
 async function loadFeedback(){const d=await (await fetch('feedback')).json();items=d.feedback;render(d.unread)}
 function openPop(){const p=$('pop'),k=scale(),f=draft;p.style.display='block';
 const fw=$('frame').clientWidth,x=Math.min(Math.max(0,(f.x+(f.width||0))*k+8),Math.max(0,fw-248));p.style.left=x+'px';p.style.top=Math.max(0,f.y*k)+'px';$('txt').value='';$('txt').focus()}
@@ -128,7 +141,26 @@ export function startPreview({ board, log = () => {}, port = 0, host = '127.0.0.
       });
       return;
     }
+    const reopen = req.method === 'POST' && path.match(/^\/feedback\/(\d+)\/reopen$/);
+    if (reopen) {
+      res.setHeader('connection', 'close');
+      if (!/^application\/json\b/.test(req.headers['content-type'] || '')) { json(415, { error: 'Send JSON' }); return; }
+      req.resume();
+      req.on('end', () => {
+        try { json(200, board.reopenFeedback(+reopen[1])); }
+        catch (err) { log(`preview reopen rejected: ${err.message}`); json(400, { error: err.message }); }
+      });
+      return;
+    }
     if (req.method !== 'GET') { res.writeHead(405).end(); return; }
+    const crop = path.match(/^\/feedback\/(\d+)\/(before|after)\.png$/);
+    if (crop) {
+      res.setHeader('connection', 'close');
+      const png = board.feedbackCrop(+crop[1], crop[2]);
+      if (!png) { res.writeHead(404, { 'content-type': 'text/plain' }).end('No such crop'); return; }
+      res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' }).end(png);
+      return;
+    }
     if (path !== '/events') res.setHeader('connection', 'close'); // one-shot fetches: don't hold sockets open
     if (path === '/') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(PAGE);

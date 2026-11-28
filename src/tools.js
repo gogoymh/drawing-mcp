@@ -159,7 +159,7 @@ export const TOOLS = [
   },
   {
     name: 'resolve_feedback',
-    description: 'Mark preview comments as handled. They leave get_feedback and show as resolved on the preview page. An optional reply is shown to the user under each one.',
+    description: 'Mark preview comments as handled. They leave get_feedback and show as resolved on the preview page, with a before/after crop of each spot so the user can see the change and reopen it if needed. An optional reply is shown to the user under each one.',
     inputSchema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'integer' }, minItems: 1 }, reply: { type: 'string', description: 'Short note for the user, e.g. "Moved the sun left"' } }, required: ['ids'] },
   },
 ];
@@ -178,7 +178,30 @@ const text = (t) => ({ content: [{ type: 'text', text: t }] });
 const fail = (t) => ({ content: [{ type: 'text', text: t }], isError: true });
 /** A comment as the agent and the page see it. */
 const feedbackView = (f) => ({ id: f.id, ...(f.width ? { box: { x: f.x, y: f.y, width: f.width, height: f.height } } : { point: { x: f.x, y: f.y } }),
-  comment: f.comment, rev: f.rev, read: f.read, resolved: f.resolved, ...(f.reply && { reply: f.reply }), created: f.created });
+  comment: f.comment, rev: f.rev, read: f.read, resolved: f.resolved, ...(f.reply && { reply: f.reply }), created: f.created,
+  ...(f.crop && { crop: { ...f.crop, before: !!f.before, after: !!f.after } }), ...(f.resolvedAt && { resolvedAt: f.resolvedAt }),
+  ...(f.reopened && { reopened: f.reopened }), ...(f.prevReply && { prevReply: f.prevReply }) });
+
+/** Area shown in a comment's before/after crop: the box with a margin, or a window around the point; clipped to the canvas. */
+export function cropArea(f, W, H) {
+  let x0, y0, x1, y1;
+  if (f.width) {
+    const pad = Math.max(2, Math.round(Math.max(f.width, f.height) * 0.15));
+    x0 = f.x - pad; y0 = f.y - pad; x1 = f.x + f.width + pad; y1 = f.y + f.height + pad;
+  } else {
+    const half = Math.max(8, Math.round(Math.max(W, H) * 0.08));
+    x0 = f.x - half; y0 = f.y - half; x1 = f.x + half + 1; y1 = f.y + half + 1;
+  }
+  x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(W, x1); y1 = Math.min(H, y1);
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+/** PNG of one area of the composited canvas. */
+function cropPNG(c, a) {
+  const src = c.composite(), out = new Uint8Array(a.width * a.height * 4);
+  for (let y = 0; y < a.height; y++) out.set(src.subarray(((a.y + y) * c.width + a.x) * 4, ((a.y + y) * c.width + a.x + a.width) * 4), y * a.width * 4);
+  return encodePNG(a.width, a.height, out);
+}
 
 /** One drawing session: a canvas plus the paint app's current brush and color. */
 export class DrawingBoard {
@@ -271,6 +294,8 @@ export class DrawingBoard {
       box = { width: Math.min(w, c.width - x), height: Math.min(h, c.height - y) };
     }
     const f = { id: ++this.feedbackId, x, y, ...box, comment, rev: this.rev, read: false, resolved: false, created: new Date().toISOString() };
+    f.crop = cropArea(f, c.width, c.height);
+    f.before = cropPNG(c, f.crop); // the spot as the user saw it, before the agent works on it
     this.feedback.push(f);
     this.log(`feedback #${f.id} added at ${x},${y}${box ? ` ${box.width}x${box.height}` : ''} (${comment.length} chars, ${this.unread()} unread)`);
     this.feedbackChanged();
@@ -289,7 +314,8 @@ export class DrawingBoard {
     if (!list.length) return text(this.previewUrl ? `No open comments. The user can click or drag on ${this.previewUrl} to leave one.` : 'No open comments.');
     const lines = list.map((f, i) => {
       const where = f.width ? `box x=${f.x} y=${f.y} ${f.width}x${f.height}` : `point x=${f.x} y=${f.y}`;
-      return `#${f.id} [${where}]${f.resolved ? ' (resolved)' : ''}${image ? ` outline ${['red', 'blue', 'orange', 'purple', 'green'][i % MARKS.length]}` : ''}: ${f.comment}`;
+      const again = f.reopened && !f.resolved ? ` (reopened: the user was not happy with${f.prevReply ? ` "${f.prevReply}"` : ' the last fix'})` : '';
+      return `#${f.id} [${where}]${f.resolved ? ' (resolved)' : ''}${again}${image ? ` outline ${['red', 'blue', 'orange', 'purple', 'green'][i % MARKS.length]}` : ''}: ${f.comment}`;
     });
     const body = `${list.length} comment(s) from the user (canvas pixels, origin top-left):\n${lines.join('\n')}\n\nFix them, then call resolve_feedback with their ids.\nJSON: ${JSON.stringify(list.map(feedbackView))}`;
     if (!image) return text(body);
@@ -319,11 +345,35 @@ export class DrawingBoard {
     const missing = ids.filter((id) => !this.feedback.some((f) => f.id === +id));
     if (missing.length) throw new Error(`No comment with id ${missing.join(', ')}. Call get_feedback to see the ids.`);
     const note = reply == null ? '' : String(reply).trim().slice(0, MAX_COMMENT);
-    for (const f of this.feedback) if (ids.some((id) => +id === f.id)) Object.assign(f, { resolved: true, read: true }, note && { reply: note });
-    this.log(`resolve_feedback: ${ids.length} resolved, ${this.feedback.filter((f) => !f.resolved).length} open`);
+    const c = this.canvas;
+    for (const f of this.feedback) {
+      if (!ids.some((id) => +id === f.id)) continue;
+      Object.assign(f, { resolved: true, read: true, resolvedAt: new Date().toISOString() }, note && { reply: note });
+      if (c && f.crop) f.after = cropPNG(c, f.crop);
+    }
+    this.log(`resolve_feedback: ${ids.length} resolved with before/after crops, ${this.feedback.filter((f) => !f.resolved).length} open`);
     this.feedbackChanged();
     const open = this.feedback.filter((f) => !f.resolved).length;
     return text(`Resolved ${ids.map((id) => `#${id}`).join(', ')}. ${open ? `${open} comment(s) still open.` : 'No open comments left.'}`);
+  }
+
+  /** Before/after crop PNG of one comment, or null. */
+  feedbackCrop(id, which) {
+    const f = this.feedback.find((f) => f.id === +id);
+    return (f && (which === 'before' || which === 'after') && f[which]) || null;
+  }
+
+  /** The user was not happy with a fix: the comment opens again, unread, for the agent. */
+  reopenFeedback(id) {
+    const f = this.feedback.find((f) => f.id === +id);
+    if (!f) throw new Error(`No comment with id ${id}`);
+    if (!f.resolved) throw new Error(`Comment #${f.id} is already open`);
+    f.prevReply = f.reply || '';
+    Object.assign(f, { resolved: false, read: false, reopened: (f.reopened || 0) + 1 });
+    delete f.reply; delete f.after; delete f.resolvedAt;
+    this.log(`feedback #${f.id} reopened (${f.reopened}x, ${this.unread()} unread)`);
+    this.feedbackChanged();
+    return feedbackView(f);
   }
 
   layersText() {
