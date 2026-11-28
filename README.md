@@ -2,7 +2,7 @@
 
 # 🎨 drawing-mcp
 
-**A paint app for AI agents.** Pick a brush, pick a color, paint on a real RGBA canvas over MCP.
+**A paint app for AI agents.** Pick a brush, pick a color, paint on real RGBA layers over MCP — and watch it happen live.
 
 Zero dependencies · Node ≥ 18 · Pure JS PNG encoder · MIT
 
@@ -13,9 +13,10 @@ Zero dependencies · Node ≥ 18 · Pure JS PNG encoder · MIT
 ## How it works
 
 1. **The user sets the stage.** `new_canvas` opens a form (MCP elicitation) asking for **width, height, and what to draw**.
-2. **The agent paints.** It selects a brush and a color, then draws strokes, shapes, and bucket fills.
-3. **The agent looks.** `view_canvas` returns a PNG so it can check its work and fix it with `undo`.
-4. **Done.** `save_canvas` writes the PNG.
+2. **You watch.** `new_canvas` returns a local preview link. Open it and the picture updates as each stroke lands.
+3. **The agent paints in layers.** Background, shapes, details, highlights — each on its own layer, so a bad detail is erased, hidden, or deleted without touching the rest.
+4. **The agent looks.** `view_canvas` returns a PNG so it can check its work and fix it with `undo`.
+5. **Done.** `save_canvas` writes the flattened PNG.
 
 ## Quick start
 
@@ -64,10 +65,24 @@ Palette names (`red`, `sky`, `skin`, …), `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgba
 | `stroke` | Drag the brush through points; batch many strokes in one call |
 | `draw_shape` | Rectangle, ellipse, polygon: filled and/or outlined |
 | `fill` | Paint bucket with tolerance |
-| `get_pixel` | Read one RGBA pixel |
-| `undo` | Step back (10 levels) |
-| `view_canvas` | See the canvas as a PNG (auto-upscaled for small canvases) |
-| `save_canvas` | Write a PNG file |
+| `get_pixel` | Read one RGBA pixel of the picture or of one layer |
+| `add_layer` | New transparent layer above the active one |
+| `select_layer` | Choose which layer the brush paints on |
+| `set_layer` | Hide/show, opacity, rename |
+| `merge_layers` | Merge down, or `all: true` to flatten |
+| `delete_layer` / `list_layers` | Drop a layer / see the stack |
+| `undo` | Step back (10 levels, layer changes included) |
+| `view_canvas` | See the picture (or one layer) as a PNG, auto-upscaled when small |
+| `save_canvas` | Write the flattened PNG file |
+
+## Live preview
+
+The first `new_canvas` starts a page on `http://127.0.0.1:<port>/`: the canvas on a checkerboard, the layer stack, and the current brush, pushed over Server-Sent Events with every change. Light and dark mode follow the system.
+
+| Env | Effect |
+|---|---|
+| `DRAWING_MCP_PREVIEW=0` | Turn the preview off |
+| `DRAWING_MCP_PREVIEW_PORT=4777` | Pin the port (default: a free one) |
 
 ## Develop
 

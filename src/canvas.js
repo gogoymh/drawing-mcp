@@ -1,4 +1,4 @@
-// RGBA canvas with paint-app brushes, a color palette, shapes, a fill bucket and undo.
+// Layered RGBA canvas with paint-app brushes, a color palette, shapes, a fill bucket and undo.
 
 export const MAX_SIDE = 4096;
 const UNDO_LIMIT = 10;
@@ -57,6 +57,18 @@ export function parseColor(input) {
 }
 
 const clamp255 = (v) => Math.max(0, Math.min(255, Math.round(v)));
+const clamp01 = (v) => Math.max(0, Math.min(1, Number.isFinite(+v) ? +v : 1));
+
+/** Source-over composite src onto dst in place, with an extra layer opacity. */
+function over(dst, src, opacity = 1) {
+  for (let i = 0; i < dst.length; i += 4) {
+    const sa = (src[i + 3] / 255) * opacity;
+    if (sa <= 0) continue;
+    const da = dst[i + 3] / 255, oa = sa + da * (1 - sa);
+    for (let k = 0; k < 3; k++) dst[i + k] = (src[i + k] * sa + dst[i + k] * da * (1 - sa)) / oa;
+    dst[i + 3] = oa * 255;
+  }
+}
 
 // Deterministic per-pixel noise for the airbrush spray.
 function hash(x, y, seed) {
@@ -65,6 +77,8 @@ function hash(x, y, seed) {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
+export const MAX_LAYERS = 32;
+
 export class Canvas {
   constructor(width, height, background = [0, 0, 0, 0]) {
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > MAX_SIDE || height > MAX_SIDE) {
@@ -72,29 +86,117 @@ export class Canvas {
     }
     this.width = width;
     this.height = height;
-    this.data = new Uint8ClampedArray(width * height * 4);
+    const data = new Uint8ClampedArray(width * height * 4);
     const bg = parseColor(background);
-    if (bg[3] > 0) for (let i = 0; i < this.data.length; i += 4) this.data.set(bg, i);
+    if (bg[3] > 0) for (let i = 0; i < data.length; i += 4) data.set(bg, i);
+    // Layers bottom to top. Layer objects are replaced, never mutated in place, so undo entries can share them.
+    this.layers = [{ name: 'Background', visible: true, opacity: 1, data }];
+    this.active = 0;
     this.history = [];
     this.strokeCount = 0;
   }
 
-  snapshot() {
-    this.history.push(this.data.slice());
+  /** Pixels of the active layer: every drawing operation paints here. */
+  get data() { return this.layers[this.active].data; }
+  set data(v) { this.layers[this.active] = { ...this.layers[this.active], data: v }; }
+
+  /**
+   * Remember the current state for undo. Cheap: it keeps references to the layer objects.
+   * draw=true (before painting) gives the active layer a fresh pixel copy, so only that one layer is copied.
+   */
+  snapshot(draw = true) {
+    this.history.push({ layers: this.layers.slice(), active: this.active });
     if (this.history.length > UNDO_LIMIT) this.history.shift();
+    if (draw) this.data = this.data.slice();
   }
 
   undo() {
     const prev = this.history.pop();
     if (!prev) return false;
-    this.data = prev;
+    this.layers = prev.layers;
+    this.active = prev.active;
     return true;
   }
 
-  getPixel(x, y) {
+  /** Resolve a layer by index or name (case-insensitive); default the active layer. */
+  layerIndex(ref) {
+    if (ref == null || ref === '') return this.active;
+    if (Number.isInteger(+ref) && String(ref).trim() !== '' && this.layers[+ref]) return +ref;
+    const i = this.layers.findIndex((l) => l.name.toLowerCase() === String(ref).trim().toLowerCase());
+    if (i < 0) throw new Error(`No layer "${ref}". Layers: ${this.layers.map((l, k) => `${k}:${l.name}`).join(', ')}`);
+    return i;
+  }
+
+  addLayer(name, opacity = 1) {
+    if (this.layers.length >= MAX_LAYERS) throw new Error(`At most ${MAX_LAYERS} layers`);
+    name = String(name || `Layer ${this.layers.length}`).trim();
+    if (this.layers.some((l) => l.name.toLowerCase() === name.toLowerCase())) throw new Error(`A layer named "${name}" already exists`);
+    this.snapshot(false);
+    const at = this.active + 1;
+    this.layers.splice(at, 0, { name, visible: true, opacity: clamp01(opacity), data: new Uint8ClampedArray(this.width * this.height * 4) });
+    this.active = at;
+    return at;
+  }
+
+  selectLayer(ref) { this.active = this.layerIndex(ref); return this.active; }
+
+  setLayer(ref, { visible, opacity, name } = {}) {
+    const i = this.layerIndex(ref), l = this.layers[i];
+    if (name != null && this.layers.some((o, k) => k !== i && o.name.toLowerCase() === String(name).trim().toLowerCase())) throw new Error(`A layer named "${name}" already exists`);
+    this.snapshot(false);
+    this.layers[i] = { ...l, ...(visible != null && { visible: !!visible }), ...(opacity != null && { opacity: clamp01(opacity) }), ...(name != null && { name: String(name).trim() }) };
+    return i;
+  }
+
+  deleteLayer(ref) {
+    const i = this.layerIndex(ref);
+    if (this.layers.length === 1) throw new Error('Cannot delete the only layer');
+    this.snapshot(false);
+    this.layers.splice(i, 1);
+    if (this.active >= i && this.active > 0) this.active--;
+    return i;
+  }
+
+  /** Merge a layer into the one below it (keeps the lower layer's name). */
+  mergeDown(ref) {
+    const i = this.layerIndex(ref);
+    if (i === 0) throw new Error(`"${this.layers[0].name}" is the bottom layer; nothing to merge into`);
+    const top = this.layers[i], below = this.layers[i - 1];
+    if (!top.visible) throw new Error(`"${top.name}" is hidden. Show it (set_layer visible=true) or delete it first`);
+    this.snapshot(false);
+    const data = below.data.slice();
+    over(data, top.data, top.opacity);
+    this.layers.splice(i - 1, 2, { ...below, data });
+    if (this.active >= i) this.active--;
+    return i - 1;
+  }
+
+  /** Flatten all visible layers into one; hidden layers are dropped. */
+  flatten() {
+    this.snapshot(false);
+    const data = this.composite();
+    this.layers = [{ name: this.layers[0].name, visible: true, opacity: 1, data: data === this.layers[0].data ? data.slice() : data }];
+    this.active = 0;
+  }
+
+  /** The picture as seen: visible layers composited bottom to top. Returns the layer's own buffer when only one shows. */
+  composite() {
+    const shown = this.layers.filter((l) => l.visible && l.opacity > 0);
+    if (shown.length === 1 && shown[0].opacity === 1) return shown[0].data;
+    const out = new Uint8ClampedArray(this.width * this.height * 4);
+    for (const l of shown) over(out, l.data, l.opacity);
+    return out;
+  }
+
+  layerInfo() {
+    return this.layers.map((l, i) => ({ index: i, name: l.name, visible: l.visible, opacity: l.opacity, active: i === this.active }));
+  }
+
+  /** Read one pixel of the given buffer (default: the active layer). */
+  getPixel(x, y, data = this.data) {
     if (x < 0 || y < 0 || x >= this.width || y >= this.height) throw new Error(`Pixel (${x}, ${y}) is outside the ${this.width}x${this.height} canvas`);
     const i = (y * this.width + x) * 4;
-    return Array.from(this.data.subarray(i, i + 4));
+    return Array.from(data.subarray(i, i + 4));
   }
 
   /** Composite color over pixel i with coverage c (0..1), or erase when erase=true. */
@@ -247,13 +349,13 @@ export class Canvas {
   }
 
   /** Nearest-neighbour upscaled copy for viewing small (pixel-art) canvases. */
-  scaled(scale) {
-    if (scale === 1) return this.data;
+  scaled(scale, data = this.composite()) {
+    if (scale === 1) return data;
     const W = this.width * scale, out = new Uint8ClampedArray(W * this.height * scale * 4);
     for (let y = 0; y < this.height * scale; y++) {
       for (let x = 0; x < W; x++) {
         const s = (((y / scale) | 0) * this.width + ((x / scale) | 0)) * 4;
-        out.set(this.data.subarray(s, s + 4), (y * W + x) * 4);
+        out.set(data.subarray(s, s + 4), (y * W + x) * 4);
       }
     }
     return out;

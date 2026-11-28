@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 
 const SERVER = fileURLToPath(new URL('../src/server.js', import.meta.url));
 
-export async function connect({ capabilities = {}, onRequest } = {}) {
-  const proc = spawn(process.execPath, [SERVER], { stdio: ['pipe', 'pipe', 'pipe'] });
+export async function connect({ capabilities = {}, onRequest, env } = {}) {
+  const proc = spawn(process.execPath, [SERVER], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...env } });
   const pending = new Map();
   let id = 0;
   const send = (m) => proc.stdin.write(JSON.stringify(m) + '\n');
@@ -24,6 +24,6 @@ export async function connect({ capabilities = {}, onRequest } = {}) {
   const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities, clientInfo: { name: 'test', version: '0' } });
   send({ jsonrpc: '2.0', method: 'notifications/initialized' });
   const call = async (name, args = {}) => (await rpc('tools/call', { name, arguments: args })).result;
-  const pixel = async (x, y) => JSON.parse((await call('get_pixel', { x, y })).content[0].text);
+  const pixel = async (x, y, layer) => JSON.parse((await call('get_pixel', { x, y, ...(layer != null && { layer }) })).content[0].text);
   return { rpc, call, pixel, init, close: () => proc.kill() };
 }
