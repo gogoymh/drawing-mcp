@@ -1,10 +1,11 @@
 // How each agent CLI is launched with the drawing MCP server attached and recording.
 import { fileURLToPath } from 'node:url';
+import { TOOLS } from '../src/tools.js';
 
 export const SERVER = fileURLToPath(new URL('../src/server.js', import.meta.url));
 const SCRIPTED = fileURLToPath(new URL('./scripted-agent.js', import.meta.url));
 
-export const TOOL_NAMES = ['new_canvas', 'get_palette', 'select_brush', 'select_color', 'stroke', 'draw_shape', 'fill', 'get_pixel', 'undo', 'view_canvas', 'save_canvas', 'save_timelapse'];
+export const TOOL_NAMES = TOOLS.map((t) => t.name);
 
 /** The task every agent gets: the same words, so runs are comparable. */
 export function drawPrompt(query, { width = 256, height = 256, outPng }) {

@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { TOOLS, DrawingBoard } from './tools.js';
+import { startPreview } from './preview.js';
 import { BRUSHES } from './canvas.js';
 import { Recorder } from './recorder.js';
 
@@ -27,10 +28,10 @@ function drawPrompt({ subject, width, height } = {}) {
   return [
     `You are painting in a paint app through the drawing-mcp tools.${known ? ` Given: ${known}.` : ''}`,
     '1. Call new_canvas. Pass width, height and subject if you know them; otherwise leave them out and the user is asked.',
-    '2. Plan the picture in layers: background, big shapes, details, highlights.',
+    '2. Plan the picture in layers: background, big shapes, details, highlights. Give each its own layer with add_layer, so a mistake is fixed by erasing, hiding (set_layer) or deleting that layer instead of undoing.',
     `3. For each layer pick a brush with select_brush (${Object.keys(BRUSHES).join(', ')}) and a color with select_color, then paint with draw_shape, stroke and fill.`,
     '4. Call view_canvas after each layer, compare with the subject, and fix mistakes (undo or paint over).',
-    '5. When it looks right, save_canvas to a .png file and report the path. save_timelapse saves the whole process as a GIF.',
+    '5. When it looks right, save_canvas to a .png file and report the path. new_canvas returns a live preview link: share it with the user at the start. save_timelapse saves the whole process as a GIF.',
   ].join('\n');
 }
 
@@ -47,9 +48,17 @@ export function startServer({ input = process.stdin, output = process.stdout, lo
     send({ jsonrpc: '2.0', id, method, params });
   });
 
+  // Live preview page, started on the first new_canvas. DRAWING_MCP_PREVIEW=0 turns it off; DRAWING_MCP_PREVIEW_PORT pins the port.
+  let preview = null;
+  const previewOff = ['0', 'false', 'off'].includes(String(process.env.DRAWING_MCP_PREVIEW ?? '').toLowerCase());
   const board = new DrawingBoard({
     log,
     recorder: new Recorder({ dir: process.env.DRAWING_MCP_RECORD, log }),
+    preview: previewOff ? undefined : async () => {
+      preview ??= startPreview({ board, log, port: Number(process.env.DRAWING_MCP_PREVIEW_PORT) || 0 }).catch((err) => { preview = null; throw err; });
+      return (await preview).url;
+    },
+    onChange: () => { preview?.then((p) => p.notify(), () => {}); },
     elicit: async (message, requestedSchema) => {
       if (!clientCaps.elicitation) return null; // client has no form UI: the agent must ask the user
       log('asking the user for canvas setup via elicitation');
@@ -65,7 +74,7 @@ export function startServer({ input = process.stdin, output = process.stdout, lo
         const v = SUPPORTED.includes(params.protocolVersion) ? params.protocolVersion : SUPPORTED[0];
         log(`initialize from ${params.clientInfo?.name ?? 'unknown client'} (protocol ${v}, elicitation ${clientCaps.elicitation ? 'yes' : 'no'})`);
         return { protocolVersion: v, capabilities: { tools: {}, prompts: {} }, serverInfo: SERVER_INFO,
-          instructions: 'A paint app with an RGBA canvas. Start with new_canvas, choose a brush and color, draw, and check with view_canvas.' };
+          instructions: 'A paint app with a layered RGBA canvas. Start with new_canvas, choose a brush and color, paint on layers (add_layer, select_layer, set_layer, merge_layers), and check with view_canvas. new_canvas returns a live preview link for the user.' };
       }
       case 'ping': return {};
       case 'tools/list': return { tools: TOOLS };
@@ -102,7 +111,10 @@ export function startServer({ input = process.stdin, output = process.stdout, lo
       if (msg.id !== undefined) send({ jsonrpc: '2.0', id: msg.id, error: { code: err.code ?? -32603, message: err.message } });
     }
   });
-  rl.on('close', () => log('stdin closed, exiting'));
+  rl.on('close', () => {
+    log('stdin closed, exiting');
+    preview?.then((p) => p.close(), () => {});
+  });
   log('ready on stdio');
   return { board };
 }

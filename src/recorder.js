@@ -28,7 +28,8 @@ export class Recorder {
 
   /** Capture the canvas as it looks now. */
   frame(canvas) {
-    const { width, height, data } = canvas;
+    const { width, height } = canvas;
+    const data = canvas.composite ? canvas.composite() : canvas.data; // what the viewer sees: all visible layers
     this.frames.push({ z: deflateSync(data, { level: 1 }), width, height }); // flat paint compresses ~100x
     if (this.frames.length > MAX_KEPT) this.frames = this.frames.filter((_, i) => i % 2 === 0 || i === this.frames.length - 1);
     if (this.dir) writeFileSync(join(this.dir, 'frames', `${String(++this.seq).padStart(5, '0')}.png`), encodePNG(width, height, data, 1));
