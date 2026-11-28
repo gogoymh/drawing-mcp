@@ -6,6 +6,7 @@ import { encodePNG } from './png.js';
 
 const point = { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '[x, y] in pixels, origin top-left' };
 const points = { type: 'array', items: point };
+const layerRef = { type: ['string', 'integer'], description: 'Layer name or index (0 = bottom)' };
 
 export const TOOLS = [
   {
@@ -90,25 +91,58 @@ export const TOOLS = [
   },
   {
     name: 'get_pixel',
-    description: 'Read the RGBA value of one pixel.',
-    inputSchema: { type: 'object', properties: { x: { type: 'integer' }, y: { type: 'integer' } }, required: ['x', 'y'] },
+    description: 'Read the RGBA value of one pixel of the picture as shown (all visible layers), or of one layer.',
+    inputSchema: { type: 'object', properties: { x: { type: 'integer' }, y: { type: 'integer' }, layer: layerRef }, required: ['x', 'y'] },
+  },
+  {
+    name: 'add_layer',
+    description: 'Add an empty transparent layer above the active one and make it active. Paint details on their own layer so mistakes can be erased, hidden or deleted without touching the background.',
+    inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'Unique name, e.g. "sketch" or "details"' }, opacity: { type: 'number', minimum: 0, maximum: 1, default: 1 } } },
+  },
+  {
+    name: 'select_layer',
+    description: 'Make a layer active. stroke, draw_shape, fill and the eraser only change the active layer.',
+    inputSchema: { type: 'object', properties: { layer: layerRef }, required: ['layer'] },
+  },
+  {
+    name: 'set_layer',
+    description: 'Hide or show a layer, change its opacity, or rename it. Default: the active layer.',
+    inputSchema: { type: 'object', properties: { layer: layerRef, visible: { type: 'boolean' }, opacity: { type: 'number', minimum: 0, maximum: 1 }, name: { type: 'string' } } },
+  },
+  {
+    name: 'merge_layers',
+    description: 'Merge a layer down into the layer below it (default: the active layer). all=true flattens every visible layer into one and drops hidden ones.',
+    inputSchema: { type: 'object', properties: { layer: layerRef, all: { type: 'boolean', default: false } } },
+  },
+  {
+    name: 'delete_layer',
+    description: 'Delete a layer (default: the active layer). The last remaining layer cannot be deleted.',
+    inputSchema: { type: 'object', properties: { layer: layerRef } },
+  },
+  {
+    name: 'list_layers',
+    description: 'List the layers bottom to top with visibility, opacity and which one is active.',
+    inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'undo',
-    description: 'Undo the last drawing action (up to 10 steps).',
+    description: 'Undo the last drawing or layer action (up to 10 steps).',
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'view_canvas',
-    description: 'Look at the canvas as a PNG image. scale (1-16) enlarges small canvases with crisp pixels; default picks one that makes it at least 256px.',
-    inputSchema: { type: 'object', properties: { scale: { type: 'integer', minimum: 1, maximum: 16 } } },
+    description: 'Look at the canvas (all visible layers) as a PNG image, or at one layer alone. scale (1-16) enlarges small canvases with crisp pixels; default picks one that makes it at least 256px.',
+    inputSchema: { type: 'object', properties: { scale: { type: 'integer', minimum: 1, maximum: 16 }, layer: layerRef } },
   },
   {
     name: 'save_canvas',
-    description: 'Save the canvas as a PNG file and return its absolute path.',
+    description: 'Save the picture (all visible layers composited) as a PNG file and return its absolute path.',
     inputSchema: { type: 'object', properties: { path: { type: 'string', description: 'Output file path, e.g. drawing.png' } }, required: ['path'] },
   },
 ];
+
+/** Tools that change the picture: the live preview refreshes after each. */
+const MUTATING = new Set(['new_canvas', 'stroke', 'draw_shape', 'fill', 'undo', 'add_layer', 'select_layer', 'set_layer', 'merge_layers', 'delete_layer', 'select_brush', 'select_color']);
 
 const text = (t) => ({ content: [{ type: 'text', text: t }] });
 const fail = (t) => ({ content: [{ type: 'text', text: t }], isError: true });
@@ -116,11 +150,17 @@ const fail = (t) => ({ content: [{ type: 'text', text: t }], isError: true });
 /** One drawing session: a canvas plus the paint app's current brush and color. */
 export class DrawingBoard {
   /**
-   * @param {{ elicit?: (message: string, schema: object) => Promise<{action: string, content?: object} | null>, log?: (msg: string) => void }} opts
+   * @param {{ elicit?: (message: string, schema: object) => Promise<{action: string, content?: object} | null>, log?: (msg: string) => void,
+   *   preview?: () => Promise<string | null>, onChange?: (rev: number) => void }} opts
+   *   preview starts the live preview page on demand and returns its URL; onChange fires after every change to the picture.
    */
-  constructor({ elicit, log } = {}) {
+  constructor({ elicit, log, preview, onChange } = {}) {
     this.elicit = elicit;
     this.log = log || (() => {});
+    this.preview = preview;
+    this.onChange = onChange;
+    this.previewUrl = null;
+    this.rev = 0;
     this.canvas = null;
     this.subject = '';
     this.selectBrush({ brush: 'pen' });
@@ -142,19 +182,31 @@ export class DrawingBoard {
 
   status() {
     const c = this.canvas;
-    return `${c ? `Canvas ${c.width}x${c.height}` : 'No canvas'}${this.subject ? ` · subject: "${this.subject}"` : ''} · brush: ${this.brushName} (size ${this.brush.size}, opacity ${this.brush.opacity}) · color: rgba(${this.color.join(', ')})`;
+    const layer = c && c.layers.length > 1 ? ` · layer: ${c.layers[c.active].name} (${c.active + 1}/${c.layers.length})` : '';
+    return `${c ? `Canvas ${c.width}x${c.height}` : 'No canvas'}${layer}${this.subject ? ` · subject: "${this.subject}"` : ''} · brush: ${this.brushName} (size ${this.brush.size}, opacity ${this.brush.opacity}) · color: rgba(${this.color.join(', ')})`;
   }
 
   async call(name, args = {}) {
     const started = Date.now();
     try {
       const result = await this.dispatch(name, args || {});
-      this.log(`tool ${name} ok in ${Date.now() - started}ms`);
+      if (MUTATING.has(name) && !result.isError) this.changed();
+      this.log(`tool ${name} ok in ${Date.now() - started}ms${MUTATING.has(name) ? ` (rev ${this.rev})` : ''}`);
       return result;
     } catch (err) {
       this.log(`tool ${name} failed: ${err.message}`);
       return fail(err.message);
     }
+  }
+
+  changed() {
+    this.rev++;
+    try { this.onChange?.(this.rev); } catch (err) { this.log(`preview notify failed: ${err.message}`); }
+  }
+
+  layersText() {
+    const c = this.requireCanvas();
+    return c.layerInfo().map((l) => `${l.active ? '▶' : ' '} ${l.index}: ${l.name}${l.visible ? '' : ' (hidden)'}${l.opacity < 1 ? ` ${Math.round(l.opacity * 100)}%` : ''}`).reverse().join('\n');
   }
 
   async dispatch(name, a) {
@@ -164,7 +216,8 @@ export class DrawingBoard {
         return text(JSON.stringify({
           brushes: Object.fromEntries(Object.entries(BRUSHES).map(([k, b]) => [k, { size: b.size, opacity: b.opacity, hardness: b.hardness, ...(b.tip && { tip: b.tip }), description: b.description }])),
           colors: PALETTE,
-          current: { canvas: this.canvas && { width: this.canvas.width, height: this.canvas.height }, subject: this.subject, brush: this.brushName, ...this.brush, color: this.color },
+          current: { canvas: this.canvas && { width: this.canvas.width, height: this.canvas.height }, subject: this.subject, brush: this.brushName, ...this.brush, color: this.color,
+            layers: this.canvas?.layerInfo() ?? [], preview: this.previewUrl },
         }, null, 1));
       case 'select_brush': this.selectBrush(a); return text(`Selected ${this.status()}`);
       case 'select_color': this.color = parseColor(a.color); return text(`Selected color rgba(${this.color.join(', ')})`);
@@ -183,20 +236,53 @@ export class DrawingBoard {
         const n = c.floodFill(a.x, a.y, this.brush.erase ? [0, 0, 0, 0] : this.color, a.tolerance ?? 0);
         return text(`Filled ${n} pixel(s).`);
       }
-      case 'get_pixel': return text(JSON.stringify(this.requireCanvas().getPixel(a.x, a.y)));
+      case 'get_pixel': {
+        const c = this.requireCanvas();
+        return text(JSON.stringify(c.getPixel(a.x, a.y, a.layer == null ? c.composite() : c.layers[c.layerIndex(a.layer)].data)));
+      }
+      case 'add_layer': {
+        const c = this.requireCanvas();
+        c.addLayer(a.name, a.opacity ?? 1);
+        return text(`Added layer "${c.layers[c.active].name}" and made it active. Layers (top first):\n${this.layersText()}`);
+      }
+      case 'select_layer': {
+        const c = this.requireCanvas();
+        c.selectLayer(a.layer);
+        return text(`Active layer: "${c.layers[c.active].name}". Layers (top first):\n${this.layersText()}`);
+      }
+      case 'set_layer': {
+        const c = this.requireCanvas();
+        if (a.visible == null && a.opacity == null && a.name == null) throw new Error('Pass visible, opacity or name');
+        const i = c.setLayer(a.layer, a);
+        return text(`Updated layer "${c.layers[i].name}". Layers (top first):\n${this.layersText()}`);
+      }
+      case 'merge_layers': {
+        const c = this.requireCanvas();
+        if (a.all) c.flatten();
+        else c.mergeDown(a.layer);
+        return text(`${a.all ? 'Flattened all visible layers' : 'Merged down'}. Layers (top first):\n${this.layersText()}`);
+      }
+      case 'delete_layer': {
+        const c = this.requireCanvas();
+        const name = c.layers[c.layerIndex(a.layer)].name;
+        c.deleteLayer(a.layer);
+        return text(`Deleted layer "${name}". Layers (top first):\n${this.layersText()}`);
+      }
+      case 'list_layers': return text(`Layers (top first):\n${this.layersText()}`);
       case 'undo': return text(this.requireCanvas().undo() ? 'Undid the last action.' : 'Nothing to undo.');
       case 'view_canvas': {
         const c = this.requireCanvas();
         const scale = a.scale ?? Math.max(1, Math.min(16, Math.ceil(256 / Math.max(c.width, c.height))));
-        const png = encodePNG(c.width * scale, c.height * scale, c.scaled(scale));
-        return { content: [{ type: 'image', data: png.toString('base64'), mimeType: 'image/png' }, { type: 'text', text: `${this.status()} · shown at ${scale}x` }] };
+        const only = a.layer == null ? null : c.layers[c.layerIndex(a.layer)];
+        const png = encodePNG(c.width * scale, c.height * scale, c.scaled(scale, only ? only.data : c.composite()));
+        return { content: [{ type: 'image', data: png.toString('base64'), mimeType: 'image/png' }, { type: 'text', text: `${this.status()}${only ? ` · showing only layer "${only.name}"` : ''} · shown at ${scale}x` }] };
       }
       case 'save_canvas': {
         const c = this.requireCanvas();
         if (!a.path) throw new Error('path is required');
         const out = resolve(String(a.path));
         mkdirSync(dirname(out), { recursive: true });
-        writeFileSync(out, encodePNG(c.width, c.height, c.data));
+        writeFileSync(out, encodePNG(c.width, c.height, c.composite()));
         return text(`Saved ${c.width}x${c.height} PNG to ${out}`);
       }
       default: throw new Error(`Unknown tool "${name}"`);
@@ -225,7 +311,11 @@ export class DrawingBoard {
     }
     this.canvas = new Canvas(Math.round(+width), Math.round(+height), background ?? 'transparent');
     this.subject = subject ? String(subject) : '';
-    return text(`Created a ${width}x${height} RGBA canvas${this.subject ? ` to draw "${this.subject}"` : ''}. Pick a brush (select_brush) and a color (select_color), then draw with stroke, draw_shape and fill. Check your work with view_canvas.`);
+    if (this.preview && !this.previewUrl) {
+      try { this.previewUrl = await this.preview(); } catch (err) { this.log(`preview unavailable: ${err.message}`); }
+    }
+    const live = this.previewUrl ? ` Live preview for the user: ${this.previewUrl} (share this link; it updates as you paint).` : '';
+    return text(`Created a ${width}x${height} RGBA canvas${this.subject ? ` to draw "${this.subject}"` : ''}. Pick a brush (select_brush) and a color (select_color), then draw with stroke, draw_shape and fill. Put details on their own layer (add_layer) so mistakes stay easy to fix. Check your work with view_canvas.${live}`);
   }
 
   drawShape(a) {
