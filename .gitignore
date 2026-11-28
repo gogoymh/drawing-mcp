@@ -1,4 +1,5 @@
 node_modules/
 *.png
 !assets/*.png
+!examples/*.png
 bench/results/
