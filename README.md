@@ -134,6 +134,8 @@ Palette names (`red`, `sky`, `skin`, …), `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgba
 | Tool | What it does |
 |---|---|
 | `new_canvas` | Create the RGBA canvas (asks the user if size or subject is missing) |
+| `new_animation` | Frame-by-frame mode: e.g. 24 or 30 frames at 24 or 30 fps, each frame its own layered canvas |
+| `select_frame` | Draw on another frame; `copyFrom` starts it as a copy of an earlier one |
 | `get_palette` | Brushes, colors, and current state |
 | `select_brush` / `select_color` | Choose what to paint with |
 | `stroke` | Drag the brush through points; batch many strokes in one call |
@@ -149,6 +151,7 @@ Palette names (`red`, `sky`, `skin`, …), `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgba
 | `undo` | Step back (10 levels, layer changes included) |
 | `view_canvas` | See the picture (or one layer) as a PNG, auto-upscaled when small |
 | `save_canvas` | Write the flattened PNG file |
+| `save_frames` / `save_animation` | Write every frame as numbered RGBA PNGs / as one looping APNG at the set fps |
 | `save_timelapse` | Write the whole process, blank canvas to last stroke, as an animated GIF |
 | `get_feedback` | Read the user's preview comments with their coordinates, plus the canvas with each spot outlined |
 | `resolve_feedback` | Mark comments handled, with an optional reply; the page shows a before/after crop and a Reopen button |
@@ -156,6 +159,8 @@ Palette names (`red`, `sky`, `skin`, …), `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgba
 ## Live preview
 
 The first `new_canvas` starts a page on `http://127.0.0.1:<port>/`: the canvas on a checkerboard, the layer stack, and the current brush, pushed over Server-Sent Events with every change. Light and dark mode follow the system.
+
+**Animation.** In frame mode the page shows the selected frame, and **Play** loops the whole animation at its fps.
 
 **Feedback.** Click a spot or drag a box on the picture, type a comment, press Enter. A red badge counts comments the agent hasn't read; each shows as *new*, *seen by agent*, or *resolved* with the agent's reply. While comments are unread, every tool reply nudges the agent to call `get_feedback`.
 
