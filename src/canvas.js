@@ -1,0 +1,261 @@
+// RGBA canvas with paint-app brushes, a color palette, shapes, a fill bucket and undo.
+
+export const MAX_SIDE = 4096;
+const UNDO_LIMIT = 10;
+
+/**
+ * Brushes as a paint app offers them. size = diameter in px, opacity 0..1, hardness 0..1 (edge softness).
+ * Optional: tip 'round' | 'square' | 'flat' (flat = angled nib with aspect ratio), grain 0..1 (paper texture),
+ * spray 0..1 (fraction of pixels kept), wetEdge 0..1 (darker rim, lighter middle), erase.
+ */
+export const BRUSHES = {
+  pencil: { size: 1, opacity: 1, hardness: 1, aliased: true, description: 'Hard 1px line without anti-aliasing. Outlines and sketches.' },
+  pixel: { size: 1, opacity: 1, hardness: 1, aliased: true, tip: 'square', description: 'Square, aliased tip that fills whole pixels. Pixel art.' },
+  pen: { size: 3, opacity: 1, hardness: 0.9, description: 'Crisp anti-aliased ink line.' },
+  calligraphy: { size: 10, opacity: 1, hardness: 0.9, tip: 'flat', angle: -45, aspect: 0.25, description: 'Flat nib at an angle: thick and thin strokes by direction. Lettering, elegant lines.' },
+  marker: { size: 12, opacity: 0.5, hardness: 0.85, description: 'Wide translucent stroke. Overlap within one stroke does not darken.' },
+  highlighter: { size: 16, opacity: 0.35, hardness: 1, tip: 'flat', angle: 90, aspect: 0.35, description: 'Chisel tip, very translucent. Glazes and color washes.' },
+  brush: { size: 10, opacity: 0.9, hardness: 0.4, description: 'Soft-edged paint brush.' },
+  watercolor: { size: 20, opacity: 0.6, hardness: 0.3, wetEdge: 0.5, grain: 0.15, description: 'Soft wash with a darker drying rim. Layer it for depth.' },
+  crayon: { size: 8, opacity: 0.95, hardness: 0.8, grain: 0.55, description: 'Waxy stroke that skips over paper grain.' },
+  charcoal: { size: 14, opacity: 0.8, hardness: 0.2, grain: 0.7, description: 'Dark, smudgy, heavily textured. Shading and drama.' },
+  airbrush: { size: 24, opacity: 0.35, hardness: 0, spray: 0.45, description: 'Speckled soft spray for shading and gradients.' },
+  eraser: { size: 12, opacity: 1, hardness: 0.85, erase: true, description: 'Removes paint back to transparent (alpha 0). With fill it clears an area.' },
+};
+
+/** Named palette colors, RGBA 0..255. */
+export const PALETTE = {
+  black: [0, 0, 0, 255], white: [255, 255, 255, 255], gray: [128, 128, 128, 255], silver: [192, 192, 192, 255],
+  red: [255, 0, 0, 255], orange: [255, 140, 0, 255], yellow: [255, 220, 0, 255], lime: [0, 255, 0, 255],
+  green: [0, 160, 60, 255], cyan: [0, 220, 255, 255], blue: [0, 80, 255, 255], navy: [0, 0, 128, 255],
+  purple: [140, 50, 200, 255], pink: [255, 105, 180, 255], brown: [140, 80, 30, 255], skin: [255, 205, 170, 255],
+  sky: [135, 206, 235, 255], transparent: [0, 0, 0, 0],
+};
+
+/** Parse a palette name, #rgb, #rrggbb, #rrggbbaa, rgb()/rgba() (alpha 0..1) or [r,g,b,a?]. */
+export function parseColor(input) {
+  if (Array.isArray(input)) {
+    const [r, g, b, a = 255] = input.map(Number);
+    if ([r, g, b, a].some((v) => !Number.isFinite(v))) throw new Error(`Invalid color array: ${JSON.stringify(input)}`);
+    return [r, g, b, a].map(clamp255);
+  }
+  const s = String(input ?? '').trim().toLowerCase();
+  if (PALETTE[s]) return [...PALETTE[s]];
+  let m = s.match(/^#?([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/);
+  if (m) {
+    let h = m[1];
+    if (h.length <= 4) h = [...h].map((c) => c + c).join('');
+    if (h.length === 6) h += 'ff';
+    return [0, 2, 4, 6].map((i) => parseInt(h.slice(i, i + 2), 16));
+  }
+  m = s.match(/^rgba?\(([^)]+)\)$/);
+  if (m) {
+    const p = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+    if (p.length >= 3 && p.every(Number.isFinite)) return [clamp255(p[0]), clamp255(p[1]), clamp255(p[2]), p.length > 3 ? clamp255(p[3] * 255) : 255];
+  }
+  throw new Error(`Unknown color "${input}". Use a palette name (${Object.keys(PALETTE).join(', ')}), #rrggbb[aa], rgba(r,g,b,a) or [r,g,b,a].`);
+}
+
+const clamp255 = (v) => Math.max(0, Math.min(255, Math.round(v)));
+
+// Deterministic per-pixel noise for the airbrush spray.
+function hash(x, y, seed) {
+  let h = (x * 374761393 + y * 668265263 + seed * 2147483647) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+export class Canvas {
+  constructor(width, height, background = [0, 0, 0, 0]) {
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > MAX_SIDE || height > MAX_SIDE) {
+      throw new Error(`Canvas size must be whole numbers from 1 to ${MAX_SIDE}, got ${width}x${height}`);
+    }
+    this.width = width;
+    this.height = height;
+    this.data = new Uint8ClampedArray(width * height * 4);
+    const bg = parseColor(background);
+    if (bg[3] > 0) for (let i = 0; i < this.data.length; i += 4) this.data.set(bg, i);
+    this.history = [];
+    this.strokeCount = 0;
+  }
+
+  snapshot() {
+    this.history.push(this.data.slice());
+    if (this.history.length > UNDO_LIMIT) this.history.shift();
+  }
+
+  undo() {
+    const prev = this.history.pop();
+    if (!prev) return false;
+    this.data = prev;
+    return true;
+  }
+
+  getPixel(x, y) {
+    if (x < 0 || y < 0 || x >= this.width || y >= this.height) throw new Error(`Pixel (${x}, ${y}) is outside the ${this.width}x${this.height} canvas`);
+    const i = (y * this.width + x) * 4;
+    return Array.from(this.data.subarray(i, i + 4));
+  }
+
+  /** Composite color over pixel i with coverage c (0..1), or erase when erase=true. */
+  blend(i, color, c, erase) {
+    const d = this.data;
+    if (erase) {
+      d[i + 3] = d[i + 3] * (1 - c);
+      if (d[i + 3] === 0) d[i] = d[i + 1] = d[i + 2] = 0;
+      return;
+    }
+    const sa = (color[3] / 255) * c;
+    if (sa <= 0) return;
+    const da = d[i + 3] / 255;
+    const oa = sa + da * (1 - sa);
+    for (let k = 0; k < 3; k++) d[i + k] = (color[k] * sa + d[i + k] * da * (1 - sa)) / oa;
+    d[i + 3] = oa * 255;
+  }
+
+  /** Apply a coverage mask (Float32Array over a bbox) once, so overlaps in one stroke don't accumulate. */
+  applyMask(mask, x0, y0, w, h, color, erase) {
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const c = mask[y * w + x];
+        if (c > 0) this.blend(((y0 + y) * this.width + x0 + x) * 4, color, Math.min(1, c), erase);
+      }
+    }
+  }
+
+  /** Draw a polyline with a brush. points: [[x,y], ...] in pixel coordinates (centers at .5 offsets are fine). */
+  stroke(points, brush, color) {
+    if (!Array.isArray(points) || points.length === 0) throw new Error('stroke needs at least one [x, y] point');
+    const pts = points.map((p) => {
+      const [x, y] = Array.isArray(p) ? p : [p?.x, p?.y];
+      if (!Number.isFinite(+x) || !Number.isFinite(+y)) throw new Error(`Invalid point ${JSON.stringify(p)}`);
+      return [+x, +y];
+    });
+    const r = Math.max(0.5, brush.size / 2);
+    const pad = r + 1;
+    const x0 = Math.max(0, Math.floor(Math.min(...pts.map((p) => p[0])) - pad));
+    const y0 = Math.max(0, Math.floor(Math.min(...pts.map((p) => p[1])) - pad));
+    const x1 = Math.min(this.width, Math.ceil(Math.max(...pts.map((p) => p[0])) + pad));
+    const y1 = Math.min(this.height, Math.ceil(Math.max(...pts.map((p) => p[1])) + pad));
+    if (x1 <= x0 || y1 <= y0) return 0;
+    const w = x1 - x0, h = y1 - y0;
+    const mask = new Float32Array(w * h);
+    const inner = Math.min(r * brush.hardness, r - 0.5);
+    const outer = r + 0.5;
+    const seed = ++this.strokeCount;
+    // A flat nib is an ellipse; sweeping it is affine-invariant, so map space so the nib becomes a circle.
+    const flat = brush.tip === 'flat';
+    const th = ((brush.angle ?? 45) * Math.PI) / 180, cos = Math.cos(th), sin = Math.sin(th), k = Math.max(0.05, brush.aspect ?? 0.3);
+    const map = flat ? (x, y) => [x * cos + y * sin, (-x * sin + y * cos) / k] : (x, y) => [x, y];
+    const square = brush.tip === 'square';
+    const segs = pts.length === 1 ? [[pts[0], pts[0]]] : pts.slice(1).map((p, i) => [pts[i], p]);
+    for (const [[ax0, ay0], [bx0, by0]] of segs) {
+      const [ax, ay] = map(ax0, ay0), [bx, by] = map(bx0, by0);
+      const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+      const sx0 = Math.max(x0, Math.floor(Math.min(ax0, bx0) - pad)), sx1 = Math.min(x1, Math.ceil(Math.max(ax0, bx0) + pad));
+      const sy0 = Math.max(y0, Math.floor(Math.min(ay0, by0) - pad)), sy1 = Math.min(y1, Math.ceil(Math.max(ay0, by0) + pad));
+      for (let y = sy0; y < sy1; y++) {
+        for (let x = sx0; x < sx1; x++) {
+          const [px, py] = map(x + 0.5, y + 0.5);
+          const t = len2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
+          const ox = px - (ax + t * dx), oy = py - (ay + t * dy);
+          const d = square ? Math.max(Math.abs(ox), Math.abs(oy)) : Math.hypot(ox, oy);
+          let c;
+          if (brush.aliased) c = d <= r ? 1 : 0;
+          else c = d <= inner ? 1 : d >= outer ? 0 : (outer - d) / (outer - inner);
+          if (c <= 0) continue;
+          if (brush.wetEdge) c *= 1 - brush.wetEdge * (1 - Math.min(1, d / r));
+          if (brush.grain) c *= 1 - brush.grain * hash(x, y, 7); // fixed seed: the same paper texture for every stroke
+          const mi = (y - y0) * w + (x - x0);
+          if (c > mask[mi]) mask[mi] = c;
+        }
+      }
+    }
+    if (brush.spray) for (let i = 0; i < mask.length; i++) if (mask[i] > 0 && hash(x0 + (i % w), y0 + ((i / w) | 0), seed) > brush.spray) mask[i] = 0;
+    const op = brush.opacity;
+    if (op < 1) for (let i = 0; i < mask.length; i++) mask[i] *= op;
+    this.applyMask(mask, x0, y0, w, h, color, !!brush.erase);
+    return segs.length;
+  }
+
+  /** Fill a polygon (even-odd rule) with 4x4 supersampling for smooth edges. */
+  fillPolygon(points, color, opacity = 1) {
+    const pts = points.map(([x, y]) => [+x, +y]);
+    if (pts.length < 3) throw new Error('A filled polygon needs at least 3 points');
+    const x0 = Math.max(0, Math.floor(Math.min(...pts.map((p) => p[0])))), x1 = Math.min(this.width, Math.ceil(Math.max(...pts.map((p) => p[0]))));
+    const y0 = Math.max(0, Math.floor(Math.min(...pts.map((p) => p[1])))), y1 = Math.min(this.height, Math.ceil(Math.max(...pts.map((p) => p[1]))));
+    const inside = (px, py) => {
+      let r = false;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const [xi, yi] = pts[i], [xj, yj] = pts[j];
+        if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) r = !r;
+      }
+      return r;
+    };
+    this.fillCoverage(x0, y0, x1, y1, inside, color, opacity);
+  }
+
+  fillEllipse(cx, cy, rx, ry, color, opacity = 1) {
+    const x0 = Math.max(0, Math.floor(cx - rx)), x1 = Math.min(this.width, Math.ceil(cx + rx));
+    const y0 = Math.max(0, Math.floor(cy - ry)), y1 = Math.min(this.height, Math.ceil(cy + ry));
+    this.fillCoverage(x0, y0, x1, y1, (px, py) => ((px - cx) / rx) ** 2 + ((py - cy) / ry) ** 2 <= 1, color, opacity);
+  }
+
+  fillCoverage(x0, y0, x1, y1, inside, color, opacity) {
+    if (x1 <= x0 || y1 <= y0) return;
+    const w = x1 - x0, h = y1 - y0, mask = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let n = 0;
+        for (let sy = 0; sy < 4; sy++) for (let sx = 0; sx < 4; sx++) if (inside(x0 + x + (sx + 0.5) / 4, y0 + y + (sy + 0.5) / 4)) n++;
+        mask[y * w + x] = (n / 16) * opacity;
+      }
+    }
+    this.applyMask(mask, x0, y0, w, h, color, false);
+  }
+
+  /** Flood fill the contiguous region around (x, y) whose color is within tolerance (0..255) of the seed. */
+  floodFill(x, y, color, tolerance = 0, opacity = 1) {
+    x = Math.floor(x); y = Math.floor(y);
+    const seed = this.getPixel(x, y);
+    const { width: W, height: H, data: d } = this;
+    const match = (p) => {
+      const i = p * 4;
+      return Math.abs(d[i] - seed[0]) <= tolerance && Math.abs(d[i + 1] - seed[1]) <= tolerance &&
+        Math.abs(d[i + 2] - seed[2]) <= tolerance && Math.abs(d[i + 3] - seed[3]) <= tolerance;
+    };
+    const seen = new Uint8Array(W * H);
+    const region = [];
+    const stack = [y * W + x];
+    seen[y * W + x] = 1;
+    while (stack.length) {
+      const p = stack.pop();
+      if (!match(p)) continue;
+      region.push(p);
+      const px = p % W, py = (p / W) | 0;
+      if (px > 0 && !seen[p - 1]) { seen[p - 1] = 1; stack.push(p - 1); }
+      if (px < W - 1 && !seen[p + 1]) { seen[p + 1] = 1; stack.push(p + 1); }
+      if (py > 0 && !seen[p - W]) { seen[p - W] = 1; stack.push(p - W); }
+      if (py < H - 1 && !seen[p + W]) { seen[p + W] = 1; stack.push(p + W); }
+    }
+    // Replace (not composite) for an opaque fill so the region becomes exactly the chosen color.
+    for (const p of region) {
+      if (opacity >= 1) d.set(color, p * 4);
+      else this.blend(p * 4, color, opacity, false);
+    }
+    return region.length;
+  }
+
+  /** Nearest-neighbour upscaled copy for viewing small (pixel-art) canvases. */
+  scaled(scale) {
+    if (scale === 1) return this.data;
+    const W = this.width * scale, out = new Uint8ClampedArray(W * this.height * scale * 4);
+    for (let y = 0; y < this.height * scale; y++) {
+      for (let x = 0; x < W; x++) {
+        const s = (((y / scale) | 0) * this.width + ((x / scale) | 0)) * 4;
+        out.set(this.data.subarray(s, s + 4), (y * W + x) * 4);
+      }
+    }
+    return out;
+  }
+}

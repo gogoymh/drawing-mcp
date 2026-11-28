@@ -1,0 +1,15 @@
+{
+  "name": "drawing-mcp",
+  "version": "0.1.0",
+  "description": "A paint app for AI agents over MCP: pick a brush and a color, draw on an RGBA canvas.",
+  "type": "module",
+  "bin": { "drawing-mcp": "src/server.js" },
+  "main": "src/server.js",
+  "files": ["src"],
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/"
+  },
+  "license": "MIT"
+}
