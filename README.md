@@ -117,11 +117,14 @@ node bench/run.js --agent claude --query "a red apple on a wooden table"
 node bench/run.js --agent codex --queries bench/queries.json --parallel 4
 node bench/run.js --agent "gemini --mcp-config {mcp_config} -p {prompt}"   # any CLI
 node bench/run.js --agent claude --agent codex --judge claude                # score and compare
+node bench/run.js --rejudge bench/results/<run> --judge codex               # rescore, no redraw
 ```
 
 Each query gets a folder with `timelapse.gif`, `final.png`, `calls.jsonl` (every tool call) and `stats.json` (time, calls, steps, % painted, colors, errors, cost). `index.html` shows them side by side. `--agent scripted` paints a fixed scene with no LLM to check the pipeline.
 
 **Auto-scoring.** `--judge claude|codex|"cmd {image} {query}"` has a vision model score each `final.png` against its query: 1-10 plus a one-line reason. Scores land in `stats.json` and `results.json`, with `byAgent` holding each agent's average, and `index.html` shows them on every card and in the header. A failed judge leaves `score: null` with `judgeError`.
+
+**Rejudge.** Changed the judge model or prompt? `--rejudge <results dir> --judge <judge>` scores the existing `final.png` files again without redrawing and rewrites `results.json`, `stats.json` and `index.html`. Each run keeps the old verdict as `prev` with the gap as `delta`, and `agreement` sums up how two judges differ on the same pictures (mean gap, exact matches, within 1, bias), so you can tell how far to trust a judge.
 
 Recording works anywhere: set `DRAWING_MCP_RECORD=/some/dir` on the server and each drawing step lands in `/some/dir/frames/` as a PNG.
 

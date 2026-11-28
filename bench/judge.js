@@ -88,3 +88,15 @@ export function averages(runs) {
   for (const a of Object.values(by)) { a.avgScore = a.judged ? Math.round((a.sum / a.judged) * 10) / 10 : null; delete a.sum; }
   return by;
 }
+
+/**
+ * How closely two judges agree on the same pictures: every run that has both a score and a previous score.
+ * @returns {{ judges: string[], compared: number, meanAbsDiff: number|null, maxAbsDiff: number|null, exact: number, within1: number, bias: number|null }}
+ */
+export function agreement(runs, judges) {
+  const pairs = runs.filter((r) => typeof r.score === 'number' && typeof r.prev?.score === 'number');
+  const diffs = pairs.map((r) => r.score - r.prev.score), abs = diffs.map(Math.abs);
+  const mean = (a) => (a.length ? Math.round((a.reduce((s, x) => s + x, 0) / a.length) * 100) / 100 : null);
+  return { judges, compared: pairs.length, meanAbsDiff: mean(abs), maxAbsDiff: abs.length ? Math.max(...abs) : null,
+    exact: abs.filter((d) => d === 0).length, within1: abs.filter((d) => d <= 1).length, bias: mean(diffs) };
+}
