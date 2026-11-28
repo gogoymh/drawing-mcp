@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { Canvas, BRUSHES, BRUSH_GROUPS, PALETTE, MAX_SIDE, parseColor } from './canvas.js';
 import { encodeAPNG, encodePNG } from './png.js';
 import { Recorder } from './recorder.js';
+import { writeMP4 } from './video.js';
 
 const point = { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '[x, y] in pixels, origin top-left' };
 const points = { type: 'array', items: point };
@@ -71,6 +72,20 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: { path: { type: 'string', description: 'Output file path, e.g. animation.png' } },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'save_video',
+    description: 'Save the animation as an H.264 MP4 at the set fps, ready for Reels, Shorts and TikTok (a 1080x1920 or 1440x2560 animation is a vertical phone video). Transparent pixels are flattened onto background. Needs ffmpeg installed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Output file path, e.g. reel.mp4' },
+        background: { type: 'string', description: 'Color under transparent pixels (default: the canvas background, else white)' },
+        loops: { type: 'integer', minimum: 1, maximum: 20, default: 1, description: 'Play the frames this many times in a row' },
+        scale: { type: 'integer', minimum: 1, maximum: 8, default: 1, description: 'Enlarge every frame by this whole number' },
+      },
       required: ['path'],
     },
   },
@@ -490,6 +505,7 @@ export class DrawingBoard {
         writeFileSync(out, png);
         return text(`Saved a looping APNG with ${frameCount} frames at ${fps} fps to ${out}`);
       }
+      case 'save_video': return this.saveVideo(a);
       case 'get_palette':
         return text(JSON.stringify({
           brushes: Object.fromEntries(Object.entries(BRUSHES).map(([k, b]) => [k, { group: b.group, size: b.size, opacity: b.opacity, hardness: b.hardness, ...(b.tip && { tip: b.tip }), description: b.description }])),
@@ -645,9 +661,16 @@ export class DrawingBoard {
       throw new Error(`copyFrom must be a different frame number from 1 to ${frames.length}`);
     }
     const index = frame - 1;
+    const prev = this.canvas;
     if (copyFrom !== undefined) frames[index] = (frames[copyFrom - 1] ?? blank).fork();
     frames[index] ??= blank.fork();
     this.canvas = frames[index];
+    this.canvas.unpack();
+    // Only the selected frame keeps raw pixels: a 2K frame is 15 MB a layer, packed it is usually well under 1 MB.
+    if (prev !== this.canvas && frames.includes(prev)) {
+      const t = Date.now(), bytes = prev.pack();
+      if (bytes) this.log(`packed frame ${frames.indexOf(prev) + 1} to ${Math.round(bytes / 1024)} KB in ${Date.now() - t}ms`);
+    }
     const switched = animation.frame !== frame;
     animation.frame = frame;
     if (switched) this.feedbackChanged();
@@ -657,6 +680,21 @@ export class DrawingBoard {
   animationPNG() {
     const { frames, blank, fps } = this.requireAnimation();
     return encodeAPNG(blank.width, blank.height, frames.map((frame) => () => (frame ?? blank).composite()), fps);
+  }
+
+  async saveVideo(a) {
+    const { frames, blank, fps } = this.requireAnimation();
+    if (!a.path) throw new Error('path is required');
+    const out = resolve(String(a.path));
+    const loops = a.loops ?? 1, scale = a.scale ?? 1;
+    if (!Number.isInteger(loops) || loops < 1 || loops > 20) throw new Error('loops must be a whole number from 1 to 20');
+    if (!Number.isInteger(scale) || scale < 1 || scale > 8) throw new Error('scale must be a whole number from 1 to 8');
+    if (Math.max(blank.width, blank.height) * scale > 8192) throw new Error(`Video would be ${blank.width * scale}x${blank.height * scale}; keep the longest side at 8192 or less`);
+    const background = a.background != null ? parseColor(a.background) : blank.layers[0].paper ?? [255, 255, 255, 255];
+    mkdirSync(dirname(out), { recursive: true });
+    const v = await writeMP4(out, { width: blank.width, height: blank.height, fps, loops, scale, background, log: this.log,
+      frames: frames.map((f) => () => (f ?? blank).composite()) });
+    return text(`Saved a ${v.width}x${v.height} H.264 MP4 with ${v.frames} frames at ${fps} fps (${+v.seconds.toFixed(2)} s, ${(v.bytes / 1048576).toFixed(1)} MB) to ${out}`);
   }
 
   saveFrames(directory) {
