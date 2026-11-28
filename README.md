@@ -16,7 +16,7 @@ Zero dependencies · Node ≥ 18 · Pure JS PNG encoder · MIT
 2. **You watch.** `new_canvas` returns a local preview link. Open it and the picture updates as each stroke lands.
 3. **The agent paints in layers.** Background, shapes, details, highlights — each on its own layer, so a bad detail is erased, hidden, or deleted without touching the rest.
 4. **The agent looks.** `view_canvas` returns a PNG so it can check its work and fix it with `erase` or `undo`.
-5. **You point.** Click a spot or drag a box on the preview and type what's wrong. The agent reads it with `get_feedback`, fixes it, and closes it with `resolve_feedback`. Each closed comment shows a before/after crop of the spot; one click reopens it if it's not right yet.
+5. **You point.** Click a spot or drag a box on the preview and type what's wrong. The agent reads it with `get_feedback`, fixes it, and closes it with `resolve_feedback`. Each closed comment shows a before/after crop of the spot. Not right yet? Reopen it with a one-line reason, and the agent sees every earlier reply and reason so it doesn't repeat the same fix.
 6. **Done.** `save_canvas` writes the flattened PNG.
 
 ## Quick start
@@ -154,7 +154,7 @@ Palette names (`red`, `sky`, `skin`, …), `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgba
 | `save_frames` / `save_animation` | Write every frame as numbered RGBA PNGs / as one looping APNG at the set fps |
 | `save_timelapse` | Write the whole process, blank canvas to last stroke, as an animated GIF |
 | `get_feedback` | Read the user's preview comments with their coordinates, plus the canvas with each spot outlined |
-| `resolve_feedback` | Mark comments handled, with an optional reply; the page shows a before/after crop and a Reopen button |
+| `resolve_feedback` | Mark comments handled, with an optional reply; the page shows a before/after crop and a Reopen button that asks for a reason |
 
 ## Live preview
 
@@ -162,7 +162,7 @@ The first `new_canvas` starts a page on `http://127.0.0.1:<port>/`: the canvas o
 
 **Animation.** In frame mode the page shows the selected frame, and **Play** loops the whole animation at its fps.
 
-**Feedback.** Click a spot or drag a box on the picture, type a comment, press Enter. A red badge counts comments the agent hasn't read; each shows as *new*, *seen by agent*, or *resolved* with the agent's reply. While comments are unread, every tool reply nudges the agent to call `get_feedback`.
+**Feedback.** Click a spot or drag a box on the picture, type a comment, press Enter. A red badge counts comments the agent hasn't read; each shows as *new*, *seen by agent*, or *resolved* with the agent's reply. Resolved ones show a before/after crop; **Reopen** asks for a one-line reason, and a folded **History** keeps each round's crops, reply and reason. While comments are unread, every tool reply nudges the agent to call `get_feedback`.
 
 | Env | Effect |
 |---|---|

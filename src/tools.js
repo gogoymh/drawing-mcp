@@ -223,18 +223,21 @@ export const TOOLS = [
   },
   {
     name: 'get_feedback',
-    description: 'Read the comments the user left on the live preview page. Each has an id, a point {x, y} or a box {x, y, width, height} in canvas pixels, and the comment. Returns the open (unresolved) ones plus the canvas with each spot outlined, and marks them read. Fix what they point at, then call resolve_feedback.',
+    description: 'Read the comments the user left on the live preview page. Each has an id, a point {x, y} or a box {x, y, width, height} in canvas pixels, and the comment. Returns the open (unresolved) ones plus the canvas with each spot outlined, and marks them read. A comment the user reopened lists every earlier round: your reply and the user\'s reason for reopening it, so do not repeat a fix they rejected. Fix what they point at, then call resolve_feedback.',
     inputSchema: { type: 'object', properties: { all: { type: 'boolean', default: false, description: 'Also list resolved comments' }, image: { type: 'boolean', default: true, description: 'Include the canvas with the comment spots outlined' } } },
   },
   {
     name: 'resolve_feedback',
-    description: 'Mark preview comments as handled. They leave get_feedback and show as resolved on the preview page, with a before/after crop of each spot so the user can see the change and reopen it if needed. An optional reply is shown to the user under each one.',
+    description: 'Mark preview comments as handled. They leave get_feedback and show as resolved on the preview page, with a before/after crop of each spot so the user can see the change and reopen it with a one-line reason if needed. An optional reply is shown to the user under each one.',
     inputSchema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'integer' }, minItems: 1 }, reply: { type: 'string', description: 'Short note for the user, e.g. "Moved the sun left"' } }, required: ['ids'] },
   },
 ];
 
 const MAX_COMMENT = 500;
 const MAX_FEEDBACK = 200;
+const MAX_REASON = 200;
+/** Reopen rounds kept per comment (with their crops); older ones are dropped. */
+const MAX_ROUNDS = 10;
 /** Outline color per comment number on the marked view (cycles). */
 const MARKS = [[255, 59, 48], [0, 122, 255], [255, 149, 0], [175, 82, 222], [52, 199, 89]];
 
@@ -249,7 +252,8 @@ const fail = (t) => ({ content: [{ type: 'text', text: t }], isError: true });
 const feedbackView = (f) => ({ id: f.id, ...(f.width ? { box: { x: f.x, y: f.y, width: f.width, height: f.height } } : { point: { x: f.x, y: f.y } }),
   comment: f.comment, rev: f.rev, ...(f.frame != null && { frame: f.frame }), read: f.read, resolved: f.resolved, ...(f.reply && { reply: f.reply }), created: f.created,
   ...(f.crop && { crop: { ...f.crop, before: !!f.before, after: !!f.after } }), ...(f.resolvedAt && { resolvedAt: f.resolvedAt }),
-  ...(f.reopened && { reopened: f.reopened }), ...(f.prevReply && { prevReply: f.prevReply }) });
+  ...(f.reopened && { reopened: f.reopened }),
+  ...(f.history?.length && { history: f.history.map(({ round, reply, reason, resolvedAt, reopenedAt }) => ({ round, ...(reply && { reply }), reason, resolvedAt, reopenedAt })) }) });
 
 /** Area shown in a comment's before/after crop: the box with a margin, or a window around the point; clipped to the canvas. */
 export function cropArea(f, W, H) {
@@ -386,8 +390,9 @@ export class DrawingBoard {
     if (!list.length) return text(this.previewUrl ? `No open comments. The user can click or drag on ${this.previewUrl} to leave one.` : 'No open comments.');
     const lines = list.map((f, i) => {
       const where = f.width ? `box x=${f.x} y=${f.y} ${f.width}x${f.height}` : `point x=${f.x} y=${f.y}`;
-      const again = f.reopened && !f.resolved ? ` (reopened: the user was not happy with${f.prevReply ? ` "${f.prevReply}"` : ' the last fix'})` : '';
-      return `#${f.id} [${where}]${f.resolved ? ' (resolved)' : ''}${again}${image ? ` outline ${['red', 'blue', 'orange', 'purple', 'green'][i % MARKS.length]}` : ''}: ${f.comment}`;
+      const again = f.reopened ? ` (reopened ${f.reopened}x)` : '';
+      const rounds = (f.history || []).map((h) => `\n   round ${h.round}: you replied ${h.reply ? `"${h.reply}"` : '(no reply)'}, the user reopened it: "${h.reason}"`).join('');
+      return `#${f.id} [${where}]${f.resolved ? ' (resolved)' : ''}${again}${image ? ` outline ${['red', 'blue', 'orange', 'purple', 'green'][i % MARKS.length]}` : ''}: ${f.comment}${rounds}`;
     });
     const body = `${list.length} comment(s) from the user (canvas pixels, origin top-left):\n${lines.join('\n')}\n\nFix them, then call resolve_feedback with their ids.\nJSON: ${JSON.stringify(list.map(feedbackView))}`;
     if (!image) return text(body);
@@ -422,7 +427,7 @@ export class DrawingBoard {
     for (const f of feedback) {
       if (!ids.some((id) => +id === f.id)) continue;
       Object.assign(f, { resolved: true, read: true, resolvedAt: new Date().toISOString() }, note && { reply: note });
-      if (c && f.crop) f.after = cropPNG(c, f.crop);
+      if (c && f.crop) { f.after = cropPNG(c, f.crop); f.afterRev = this.rev; }
     }
     const open = feedback.filter((f) => !f.resolved).length;
     this.log(`resolve_feedback: ${ids.length} resolved with before/after crops, ${open} open`);
@@ -430,21 +435,37 @@ export class DrawingBoard {
     return text(`Resolved ${ids.map((id) => `#${id}`).join(', ')}. ${open ? `${open} comment(s) still open.` : 'No open comments left.'}`);
   }
 
-  /** Before/after crop PNG of one comment, or null. */
-  feedbackCrop(id, which) {
+  /** Before/after crop PNG of one comment (or of one earlier round of it), or null. */
+  feedbackCrop(id, which, round) {
     const f = this.feedback.find((f) => f.id === +id);
-    return (f && (which === 'before' || which === 'after') && f[which]) || null;
+    if (!f || (which !== 'before' && which !== 'after')) return null;
+    const src = round == null ? f : f.history?.find((h) => h.round === +round);
+    return src?.[which] || null;
   }
 
-  /** The user was not happy with a fix: the comment opens again, unread, for the agent. */
-  reopenFeedback(id) {
+  /** The canvas a comment was left on (its own frame in animation mode). */
+  feedbackCanvas(f) {
+    const a = this.animation;
+    return a ? (a.frames[(f.frame ?? 1) - 1] ?? a.blank) : this.canvas;
+  }
+
+  /** The user was not happy with a fix: the round and the user's reason go to the history, and the comment opens again, unread, for the agent. */
+  reopenFeedback(id, reason) {
     const f = this.feedback.find((f) => f.id === +id);
     if (!f) throw new Error(`No comment with id ${id}`);
     if (!f.resolved) throw new Error(`Comment #${f.id} is already open`);
-    f.prevReply = f.reply || '';
-    Object.assign(f, { resolved: false, read: false, reopened: (f.reopened || 0) + 1 });
-    delete f.reply; delete f.after; delete f.resolvedAt;
-    this.log(`feedback #${f.id} reopened (${f.reopened}x, ${this.unread()} unread)`);
+    reason = String(reason ?? '').replace(/\s+/g, ' ').trim();
+    if (!reason) throw new Error('Write why it is not right yet');
+    if (reason.length > MAX_REASON) throw new Error(`Reason is longer than ${MAX_REASON} characters`);
+    const round = (f.reopened || 0) + 1;
+    (f.history ||= []).push({ round, before: f.before, after: f.after, reply: f.reply || '', resolvedAt: f.resolvedAt, reason, reopenedAt: new Date().toISOString() });
+    if (f.history.length > MAX_ROUNDS) f.history.splice(0, f.history.length - MAX_ROUNDS);
+    // The next round starts from the picture as it is now; reuse the after crop when nothing changed since the resolve.
+    const c = this.feedbackCanvas(f);
+    f.before = f.after && f.afterRev === this.rev ? f.after : c && f.crop ? cropPNG(c, f.crop) : f.after;
+    Object.assign(f, { resolved: false, read: false, reopened: round });
+    delete f.reply; delete f.after; delete f.afterRev; delete f.resolvedAt;
+    this.log(`feedback #${f.id} reopened (${f.reopened}x, reason ${reason.length} chars, ${f.history.length} rounds kept, ${this.unread()} unread)`);
     this.feedbackChanged();
     return feedbackView(f);
   }

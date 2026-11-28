@@ -32,7 +32,7 @@ function drawPrompt({ subject, width, height } = {}) {
     `3. For each layer pick a brush with select_brush (${Object.keys(BRUSHES).join(', ')}) and a color with select_color, then paint with draw_shape, stroke and fill.`,
     '4. Call view_canvas after each layer, compare with the subject, and fix mistakes: erase removes a path, a shape or a whole layer without changing your brush; undo steps back.',
     '5. When it looks right, save_canvas to a .png file and report the path. new_canvas returns a live preview link: share it with the user at the start. save_timelapse saves the whole process as a GIF.',
-    '6. The user can click or drag on the preview to leave comments. When a reply says there are new comments, call get_feedback, fix each spot, then resolve_feedback with a short reply. The user sees a before/after crop of each spot and can reopen it; a reopened comment comes back in get_feedback with your last reply.',
+    '6. The user can click or drag on the preview to leave comments. When a reply says there are new comments, call get_feedback, fix each spot, then resolve_feedback with a short reply. The user sees a before/after crop of each spot and can reopen it with a one-line reason; a reopened comment comes back in get_feedback with every earlier reply and reason, so try something different from what was rejected.',
   ].join('\n');
 }
 
