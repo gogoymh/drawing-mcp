@@ -51,6 +51,22 @@ Ten queries, each painted by Claude through these tools on a 256×256 canvas. Th
 
 Rebuild with `node bench/run.js --agent claude --judge claude` then `node bench/examples.js bench/results/<run>` (PNGs, the tiled GIF and this table).
 
+### Hard mode: 1024×1024
+
+Nine harder queries, each with several subjects, light or perspective, painted on a 1024×1024 canvas. Click *timelapse* under a picture to watch that one alone.
+
+<!-- hard:start -->
+<p align="center"><img src="examples/hard/timelapse.gif" alt="Timelapse of 9 drawings, each painted stroke by stroke by an agent"></p>
+
+| | | |
+|:---:|:---:|:---:|
+| <img src="examples/hard/01-a-fox-curled-up-asleep-in-fresh-snow-und.png" width="240" alt="a fox curled up asleep in fresh snow under a pine tree at dusk"><br>*"a fox curled up asleep in fresh snow under a pine tree at dusk"*<br>8/10 · <a href="examples/hard/01-a-fox-curled-up-asleep-in-fresh-snow-und.gif">timelapse</a> | <img src="examples/hard/02-a-rainy-neon-lit-city-street-at-night-wi.png" width="240" alt="a rainy neon-lit city street at night with reflections on wet asphalt"><br>*"a rainy neon-lit city street at night with reflections on wet asphalt"*<br>7/10 · <a href="examples/hard/02-a-rainy-neon-lit-city-street-at-night-wi.gif">timelapse</a> | <img src="examples/hard/03-a-glass-of-water-a-lemon-and-a-copper-ke.png" width="240" alt="a glass of water, a lemon and a copper kettle on a kitchen table in morning light"><br>*"a glass of water, a lemon and a copper kettle on a kitchen table in morning light"*<br>8/10 · <a href="examples/hard/03-a-glass-of-water-a-lemon-and-a-copper-ke.gif">timelapse</a> |
+| <img src="examples/hard/04-an-old-fisherman-with-a-white-beard-and.png" width="240" alt="an old fisherman with a white beard and a yellow raincoat, portrait"><br>*"an old fisherman with a white beard and a yellow raincoat, portrait"*<br>9/10 · <a href="examples/hard/04-an-old-fisherman-with-a-white-beard-and.gif">timelapse</a> | <img src="examples/hard/05-a-hummingbird-hovering-in-front-of-a-red.png" width="240" alt="a hummingbird hovering in front of a red hibiscus flower"><br>*"a hummingbird hovering in front of a red hibiscus flower"*<br>8/10 · <a href="examples/hard/05-a-hummingbird-hovering-in-front-of-a-red.gif">timelapse</a> | <img src="examples/hard/06-a-steam-train-crossing-a-stone-arch-brid.png" width="240" alt="a steam train crossing a stone arch bridge over a mountain gorge"><br>*"a steam train crossing a stone arch bridge over a mountain gorge"*<br>8/10 · <a href="examples/hard/06-a-steam-train-crossing-a-stone-arch-brid.gif">timelapse</a> |
+| <img src="examples/hard/07-a-koi-pond-seen-from-above-with-lily-pad.png" width="240" alt="a koi pond seen from above with lily pads and three koi"><br>*"a koi pond seen from above with lily pads and three koi"*<br>8/10 · <a href="examples/hard/07-a-koi-pond-seen-from-above-with-lily-pad.gif">timelapse</a> | <img src="examples/hard/08-a-hot-air-balloon-festival-over-green-hi.png" width="240" alt="a hot air balloon festival over green hills at sunrise"><br>*"a hot air balloon festival over green hills at sunrise"*<br>9/10 · <a href="examples/hard/08-a-hot-air-balloon-festival-over-green-hi.gif">timelapse</a> | <img src="examples/hard/09-a-cozy-library-with-tall-bookshelves-a-r.png" width="240" alt="a cozy library with tall bookshelves, a reading chair and a fireplace"><br>*"a cozy library with tall bookshelves, a reading chair and a fireplace"*<br>9/10 · <a href="examples/hard/09-a-cozy-library-with-tall-bookshelves-a-r.gif">timelapse</a> |
+<!-- hard:end -->
+
+Rebuild with `node bench/run.js --agent claude --queries bench/queries-hard.json --size 1024 --parallel 9 --judge claude` then `node bench/examples.js bench/results/<run> --out examples/hard --block hard --cell 384 --cols 3 --width 240 --clips`.
+
 ## Brushes
 
 25 brushes in five kinds. Same stroke, each brush:

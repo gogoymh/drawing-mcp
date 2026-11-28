@@ -5,6 +5,11 @@
 //
 //   node bench/examples.js bench/results/<run>            # writes examples/ and updates README.md
 //   node bench/examples.js <run> --out examples --readme README.md
+//   node bench/examples.js <run> --out examples/hard --block hard --cell 384 --cols 3 --width 240 --clips
+//     --block NAME   README block between <!-- NAME:start/end --> (default examples)
+//     --cell PX      side of one tile in the 3x3 GIF (default 256)
+//     --cols N       pictures per README table row (default 2); --width PX picture width in the table (default 256)
+//     --clips        also copy each picture's own timelapse GIF next to it and link it under the picture
 import { mkdirSync, readFileSync, writeFileSync, copyFileSync, existsSync, readdirSync, rmSync } from 'node:fs';
 import { join, resolve, dirname, relative, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,24 +19,26 @@ import { finalCanvasFrames } from './run.js';
 
 const log = (m) => process.stderr.write(`[examples] ${m}\n`);
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'query';
-const START = '<!-- examples:start -->', END = '<!-- examples:end -->';
+const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40).replace(/-$/, '') || 'query';
+const markers = (block = 'examples') => [`<!-- ${block}:start -->`, `<!-- ${block}:end -->`];
 export const TIMELAPSE = 'timelapse.gif';
 
 /** Copy each finished run's final.png into outDir and write examples.json. Returns the entries. */
-export function buildExamples(runDir, outDir) {
+export function buildExamples(runDir, outDir, { cell = 256, clips = false } = {}) {
   const summary = JSON.parse(readFileSync(join(runDir, 'results.json'), 'utf8'));
   const runs = summary.runs.filter((r) => r.ok && existsSync(join(runDir, r.dir, 'final.png')));
   mkdirSync(outDir, { recursive: true });
-  for (const f of readdirSync(outDir)) if (f.endsWith('.png') || f === TIMELAPSE) rmSync(join(outDir, f));
+  for (const f of readdirSync(outDir)) if (f.endsWith('.png') || f.endsWith('.gif')) rmSync(join(outDir, f));
   const examples = runs.map((r, i) => {
     const image = `${String(i + 1).padStart(2, '0')}-${slug(r.query)}.png`;
     copyFileSync(join(runDir, r.dir, 'final.png'), join(outDir, image));
-    return { query: r.query, image, agent: r.agent, ...(summary.model && { model: summary.model }),
+    const clip = clips && existsSync(join(runDir, r.dir, 'timelapse.gif')) ? image.replace(/\.png$/, '.gif') : null;
+    if (clip) copyFileSync(join(runDir, r.dir, 'timelapse.gif'), join(outDir, clip));
+    return { query: r.query, image, ...(clip && { timelapse: clip }), agent: r.agent, ...(summary.model && { model: summary.model }),
       ...(typeof r.score === 'number' && { score: r.score, reason: r.reason }),
       seconds: r.seconds, toolCalls: r.toolCalls, steps: r.steps, colors: r.colors };
   });
-  const tiled = buildTimelapse(runDir, runs, examples, join(outDir, TIMELAPSE));
+  const tiled = buildTimelapse(runDir, runs, examples, join(outDir, TIMELAPSE), { cell });
   writeFileSync(join(outDir, 'examples.json'), JSON.stringify({ size: summary.size, startedAt: summary.startedAt, ...(tiled && { timelapse: tiled }), examples }, null, 2) + '\n');
   log(`${examples.length}/${summary.runs.length} runs -> ${outDir}`);
   return examples;
@@ -53,32 +60,39 @@ export function buildTimelapse(runDir, runs, examples, outPath, { max = 9, ...op
   const gif = tiledTimelapseGIF(clips, opts);
   writeFileSync(outPath, gif);
   log(`tiled ${clips.length} timelapses -> ${outPath} (${Math.round(gif.length / 1024)} KB)`);
-  return { image: basename(outPath), images: picked.map(({ i }) => examples[i].image) };
+  return { image: basename(outPath), cell: opts.cell ?? 256, images: picked.map(({ i }) => examples[i].image) };
 }
 
-/** Markdown table: two examples per row, query under each picture. */
-export function examplesMarkdown(examples, imgBase, timelapse) {
-  const cell = (e) => `<img src="${imgBase}/${e.image}" width="256" alt="${e.query.replace(/"/g, '&quot;')}"><br>*"${e.query}"*${e.score != null ? `<br>${e.score}/10` : ''}`;
+/** Markdown table: `cols` examples per row, query (and score, and a timelapse link) under each picture. */
+export function examplesMarkdown(examples, imgBase, timelapse, { cols = 2, width = 256 } = {}) {
+  const cell = (e) => `<img src="${imgBase}/${e.image}" width="${width}" alt="${e.query.replace(/"/g, '&quot;')}"><br>*"${e.query}"*`
+    + `${e.score != null || e.timelapse ? '<br>' : ''}${e.score != null ? `${e.score}/10` : ''}${e.score != null && e.timelapse ? ' · ' : ''}${e.timelapse ? `<a href="${imgBase}/${e.timelapse}">timelapse</a>` : ''}`;
   const rows = [];
-  for (let i = 0; i < examples.length; i += 2) rows.push(`| ${examples.slice(i, i + 2).map(cell).join(' | ')}${i + 1 < examples.length ? '' : ' | '} |`);
+  for (let i = 0; i < examples.length; i += cols) {
+    const row = examples.slice(i, i + cols).map(cell);
+    while (row.length < cols) row.push(' ');
+    rows.push(`| ${row.join(' | ')} |`);
+  }
   const head = timelapse ? [`<p align="center"><img src="${imgBase}/${timelapse}" alt="Timelapse of ${Math.min(9, examples.length)} drawings, each painted stroke by stroke by an agent"></p>`, ''] : [];
-  return [...head, '| | |', '|:---:|:---:|', ...rows].join('\n');
+  return [...head, `|${' |'.repeat(cols)}`, `|${':---:|'.repeat(cols)}`, ...rows].join('\n');
 }
 
 /** Replace the block between the markers in the README. */
-export function updateReadme(readmePath, examples, imgBase, timelapse) {
-  const text = readFileSync(readmePath, 'utf8');
+export function updateReadme(readmePath, examples, imgBase, timelapse, { block, ...table } = {}) {
+  const text = readFileSync(readmePath, 'utf8'), [START, END] = markers(block);
   const a = text.indexOf(START), b = text.indexOf(END);
   if (a < 0 || b < a) throw new Error(`${readmePath} has no ${START} ... ${END} block`);
-  writeFileSync(readmePath, `${text.slice(0, a + START.length)}\n${examplesMarkdown(examples, imgBase, timelapse)}\n${text.slice(b)}`);
+  writeFileSync(readmePath, `${text.slice(0, a + START.length)}\n${examplesMarkdown(examples, imgBase, timelapse, table)}\n${text.slice(b)}`);
   log(`updated ${readmePath}`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
-  const runDir = argv.find((a, i) => !a.startsWith('--') && !argv[i - 1]?.startsWith('--'));
-  if (!runDir) { console.error('Usage: node bench/examples.js <bench run dir> [--out examples] [--readme README.md]'); process.exit(2); }
+  const argv = process.argv.slice(2), flags = new Set(['--clips']);
+  const opt = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
+  const runDir = argv.find((a, i) => !a.startsWith('--') && !(argv[i - 1]?.startsWith('--') && !flags.has(argv[i - 1])));
+  if (!runDir) { console.error('Usage: node bench/examples.js <bench run dir> [--out examples] [--readme README.md] [--block examples] [--cell 256] [--cols 2] [--width 256] [--clips]'); process.exit(2); }
   const outDir = resolve(opt('--out', join(ROOT, 'examples'))), readme = resolve(opt('--readme', join(ROOT, 'README.md')));
-  const examples = buildExamples(resolve(runDir), outDir);
-  updateReadme(readme, examples, relative(dirname(readme), outDir) || '.', existsSync(join(outDir, TIMELAPSE)) ? TIMELAPSE : null);
+  const examples = buildExamples(resolve(runDir), outDir, { cell: Number(opt('--cell', 256)), clips: argv.includes('--clips') });
+  updateReadme(readme, examples, relative(dirname(readme), outDir) || '.', existsSync(join(outDir, TIMELAPSE)) ? TIMELAPSE : null,
+    { block: opt('--block', 'examples'), cols: Number(opt('--cols', 2)), width: Number(opt('--width', 256)) });
 }

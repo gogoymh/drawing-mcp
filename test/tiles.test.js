@@ -84,7 +84,7 @@ test('tiles: bench/examples.js tiles a bench run into timelapse.gif and links it
     writeFileSync(readme, '# x\n<!-- examples:start -->\nold\n<!-- examples:end -->\n');
     execFileSync(process.execPath, [EXAMPLES, run, '--out', out, '--readme', readme], { stdio: 'ignore' });
     const meta = JSON.parse(readFileSync(join(out, 'examples.json'), 'utf8'));
-    assert.deepEqual(meta.timelapse, { image: 'timelapse.gif', images: meta.examples.map((e) => e.image) });
+    assert.deepEqual(meta.timelapse, { image: 'timelapse.gif', cell: 256, images: meta.examples.map((e) => e.image) });
     const gif = decodeGIF(readFileSync(join(out, 'timelapse.gif')));
     assert.equal(gif.width, 3 * 256 + 4 * 6); // 4 clips still fill 3 columns, 2 rows
     assert.equal(gif.height, 2 * 256 + 3 * 6);
