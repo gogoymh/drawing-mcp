@@ -15,7 +15,7 @@ Zero dependencies · Node ≥ 18 · Pure JS PNG encoder · MIT
 1. **The user sets the stage.** `new_canvas` opens a form (MCP elicitation) asking for **width, height, and what to draw**.
 2. **You watch.** `new_canvas` returns a local preview link. Open it and the picture updates as each stroke lands.
 3. **The agent paints in layers.** Background, shapes, details, highlights — each on its own layer, so a bad detail is erased, hidden, or deleted without touching the rest.
-4. **The agent looks.** `view_canvas` returns a PNG so it can check its work and fix it with `undo`.
+4. **The agent looks.** `view_canvas` returns a PNG so it can check its work and fix it with `erase` or `undo`.
 5. **You point.** Click a spot or drag a box on the preview and type what's wrong. The agent reads it with `get_feedback`, fixes it, and closes it with `resolve_feedback`. Each closed comment shows a before/after crop of the spot; one click reopens it if it's not right yet.
 6. **Done.** `save_canvas` writes the flattened PNG.
 
@@ -53,22 +53,61 @@ Rebuild with `node bench/run.js --agent claude --judge claude` then `node bench/
 
 ## Brushes
 
-| Brush | Feel |
-|---|---|
-| `pencil` | Hard 1px line, no anti-aliasing |
-| `pixel` | Square aliased tip for pixel art |
-| `pen` | Crisp anti-aliased ink |
-| `calligraphy` | Angled flat nib, thick and thin by direction |
-| `marker` | Wide, translucent, no self-overlap darkening |
-| `highlighter` | Chisel tip, very translucent glaze |
-| `brush` | Soft-edged paint |
-| `watercolor` | Soft wash with a darker drying rim |
-| `crayon` | Waxy stroke that skips over paper grain |
-| `charcoal` | Dark, smudgy, heavy texture |
-| `airbrush` | Speckled soft spray |
-| `eraser` | Back to transparent; with `fill`, clears an area |
+25 brushes in five kinds. Same stroke, each brush:
 
-Every brush takes `size`, `opacity`, `hardness`, and (flat tips) `angle` overrides.
+<!-- brushes:start -->
+**Lines**
+
+| Sample | Brush | Feel |
+|---|---|---|
+| <img src="assets/brush-pencil.png" width="200" alt="pencil brush sample"> | `pencil` | Hard 1px line without anti-aliasing. Outlines and sketches. |
+| <img src="assets/brush-pixel.png" width="200" alt="pixel brush sample"> | `pixel` | Square, aliased tip that fills whole pixels. Pixel art. |
+| <img src="assets/brush-pen.png" width="200" alt="pen brush sample"> | `pen` | Crisp anti-aliased ink line. |
+| <img src="assets/brush-ink.png" width="200" alt="ink brush sample"> | `ink` | Ink brush that swells in the middle and thins to points at both ends. Hair, leaves, expressive lines. |
+| <img src="assets/brush-calligraphy.png" width="200" alt="calligraphy brush sample"> | `calligraphy` | Flat nib at an angle: thick and thin strokes by direction. Lettering, elegant lines. |
+| <img src="assets/brush-dashed.png" width="200" alt="dashed brush sample"> | `dashed` | Dashed line. Seams, paths, cut lines, motion. |
+| <img src="assets/brush-dotted.png" width="200" alt="dotted brush sample"> | `dotted` | Row of round dots. Stitches, bead strings, trails. |
+
+**Paint**
+
+| Sample | Brush | Feel |
+|---|---|---|
+| <img src="assets/brush-marker.png" width="200" alt="marker brush sample"> | `marker` | Wide translucent stroke. Overlap within one stroke does not darken. |
+| <img src="assets/brush-highlighter.png" width="200" alt="highlighter brush sample"> | `highlighter` | Chisel tip, very translucent. Glazes and color washes. |
+| <img src="assets/brush-brush.png" width="200" alt="brush brush sample"> | `brush` | Soft-edged paint brush. |
+| <img src="assets/brush-oil.png" width="200" alt="oil brush sample"> | `oil` | Thick paint with visible bristle streaks. Fur, wood, grass, painterly texture. |
+| <img src="assets/brush-dry_brush.png" width="200" alt="dry_brush brush sample"> | `dry_brush` | Bristles that run out of paint and break up toward the end. Bark, rough stone, weathered surfaces. |
+| <img src="assets/brush-watercolor.png" width="200" alt="watercolor brush sample"> | `watercolor` | Soft wash with a darker drying rim. Layer it for depth. |
+| <img src="assets/brush-crayon.png" width="200" alt="crayon brush sample"> | `crayon` | Waxy stroke that skips over paper grain. |
+| <img src="assets/brush-charcoal.png" width="200" alt="charcoal brush sample"> | `charcoal` | Dark, smudgy, heavily textured. Shading and drama. |
+
+**Effects**
+
+| Sample | Brush | Feel |
+|---|---|---|
+| <img src="assets/brush-airbrush.png" width="200" alt="airbrush brush sample"> | `airbrush` | Speckled soft spray for shading and gradients. |
+| <img src="assets/brush-splatter.png" width="200" alt="splatter brush sample"> | `splatter` | Paint droplets flung around the path. Splashes, dirt, rain, texture. |
+| <img src="assets/brush-sparkle.png" width="200" alt="sparkle brush sample"> | `sparkle` | Four-pointed stars along the path. Glints, stars, magic. |
+| <img src="assets/brush-neon.png" width="200" alt="neon brush sample"> | `neon` | Bright white-hot core with a colored glow around it. Lights, signs, lasers. Best on dark backgrounds. |
+| <img src="assets/brush-rainbow.png" width="200" alt="rainbow brush sample"> | `rainbow` | Six color bands side by side, red to purple. Ignores the selected color. |
+
+**Blend**
+
+| Sample | Brush | Feel |
+|---|---|---|
+| <img src="assets/brush-smudge.png" width="200" alt="smudge brush sample"> | `smudge` | Drags the paint already on the layer along the stroke. Soften edges, blend colors, smoke. |
+| <img src="assets/brush-blur.png" width="200" alt="blur brush sample"> | `blur` | Blurs the paint under the stroke. Soft shadows, depth of field, smooth gradients. |
+
+**Erasers**
+
+| Sample | Brush | Feel |
+|---|---|---|
+| <img src="assets/brush-eraser.png" width="200" alt="eraser brush sample"> | `eraser` | Removes paint: transparent on upper layers, the background color on the background layer. With fill it clears an area. |
+| <img src="assets/brush-soft_eraser.png" width="200" alt="soft_eraser brush sample"> | `soft_eraser` | Soft, partial eraser that fades paint out. Lighten or feather edges. |
+| <img src="assets/brush-pixel_eraser.png" width="200" alt="pixel_eraser brush sample"> | `pixel_eraser` | Square, aliased eraser that clears whole pixels. Pixel art cleanup. |
+<!-- brushes:end -->
+
+Every brush takes `size`, `opacity`, `hardness`, `taper`, and (flat tips) `angle` overrides. Erasers turn upper layers transparent and bring the background layer back to its background color, so they never punch holes. Regenerate the samples with `node scripts/brush-samples.js`.
 
 ## Colors
 
@@ -84,6 +123,7 @@ Palette names (`red`, `sky`, `skin`, …), `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgba
 | `stroke` | Drag the brush through points; batch many strokes in one call |
 | `draw_shape` | Rectangle, ellipse, polygon: filled and/or outlined |
 | `fill` | Paint bucket with tolerance |
+| `erase` | Erase a path, a shape, or a whole layer in one call; the selected brush and color stay |
 | `get_pixel` | Read one RGBA pixel of the picture or of one layer |
 | `add_layer` | New transparent layer above the active one |
 | `select_layer` | Choose which layer the brush paints on |

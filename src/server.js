@@ -30,7 +30,7 @@ function drawPrompt({ subject, width, height } = {}) {
     '1. Call new_canvas. Pass width, height and subject if you know them; otherwise leave them out and the user is asked.',
     '2. Plan the picture in layers: background, big shapes, details, highlights. Give each its own layer with add_layer, so a mistake is fixed by erasing, hiding (set_layer) or deleting that layer instead of undoing.',
     `3. For each layer pick a brush with select_brush (${Object.keys(BRUSHES).join(', ')}) and a color with select_color, then paint with draw_shape, stroke and fill.`,
-    '4. Call view_canvas after each layer, compare with the subject, and fix mistakes (undo or paint over).',
+    '4. Call view_canvas after each layer, compare with the subject, and fix mistakes: erase removes a path, a shape or a whole layer without changing your brush; undo steps back.',
     '5. When it looks right, save_canvas to a .png file and report the path. new_canvas returns a live preview link: share it with the user at the start. save_timelapse saves the whole process as a GIF.',
     '6. The user can click or drag on the preview to leave comments. When a reply says there are new comments, call get_feedback, fix each spot, then resolve_feedback with a short reply. The user sees a before/after crop of each spot and can reopen it; a reopened comment comes back in get_feedback with your last reply.',
   ].join('\n');
@@ -76,7 +76,7 @@ export function startServer({ input = process.stdin, output = process.stdout, lo
         const v = SUPPORTED.includes(params.protocolVersion) ? params.protocolVersion : SUPPORTED[0];
         log(`initialize from ${params.clientInfo?.name ?? 'unknown client'} (protocol ${v}, elicitation ${clientCaps.elicitation ? 'yes' : 'no'})`);
         return { protocolVersion: v, capabilities: { tools: {}, prompts: {} }, serverInfo: SERVER_INFO,
-          instructions: 'A paint app with a layered RGBA canvas. Start with new_canvas, choose a brush and color, paint on layers (add_layer, select_layer, set_layer, merge_layers), and check with view_canvas. new_canvas returns a live preview link for the user; the user can mark spots on it with comments, read them with get_feedback and close them with resolve_feedback.' };
+          instructions: 'A paint app with a layered RGBA canvas. Start with new_canvas, choose a brush and color, paint on layers (add_layer, select_layer, set_layer, merge_layers), erase mistakes with erase, and check with view_canvas. new_canvas returns a live preview link for the user; the user can mark spots on it with comments, read them with get_feedback and close them with resolve_feedback.' };
       }
       case 'ping': return {};
       case 'tools/list': return { tools: TOOLS };
