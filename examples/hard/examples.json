@@ -1,0 +1,129 @@
+{
+  "size": 1024,
+  "startedAt": "2026-11-28T08:34:49.237Z",
+  "timelapse": {
+    "image": "timelapse.gif",
+    "cell": 384,
+    "images": [
+      "01-a-fox-curled-up-asleep-in-fresh-snow-und.png",
+      "02-a-rainy-neon-lit-city-street-at-night-wi.png",
+      "03-a-glass-of-water-a-lemon-and-a-copper-ke.png",
+      "04-an-old-fisherman-with-a-white-beard-and.png",
+      "05-a-hummingbird-hovering-in-front-of-a-red.png",
+      "06-a-steam-train-crossing-a-stone-arch-brid.png",
+      "07-a-koi-pond-seen-from-above-with-lily-pad.png",
+      "08-a-hot-air-balloon-festival-over-green-hi.png",
+      "09-a-cozy-library-with-tall-bookshelves-a-r.png"
+    ]
+  },
+  "examples": [
+    {
+      "query": "a fox curled up asleep in fresh snow under a pine tree at dusk",
+      "image": "01-a-fox-curled-up-asleep-in-fresh-snow-und.png",
+      "timelapse": "01-a-fox-curled-up-asleep-in-fresh-snow-und.gif",
+      "agent": "claude",
+      "score": 8,
+      "reason": "A recognizable fox lies curled up asleep in fresh snow beside a snow-dusted pine, under a purple-to-orange dusk sky, though the fox's fuzzy, blurred edges and the stiff, flat tree are a bit crude.",
+      "seconds": 102.8,
+      "toolCalls": 103,
+      "steps": 109,
+      "colors": 984
+    },
+    {
+      "query": "a rainy neon-lit city street at night with reflections on wet asphalt",
+      "image": "02-a-rainy-neon-lit-city-street-at-night-wi.png",
+      "timelapse": "02-a-rainy-neon-lit-city-street-at-night-wi.gif",
+      "agent": "claude",
+      "score": 7,
+      "reason": "Clearly a rainy night street receding in perspective with glowing neon signs and blurred colored reflections on the wet road, though the buildings and neon lettering are simple and abstract.",
+      "seconds": 114.3,
+      "toolCalls": 119,
+      "steps": 180,
+      "colors": 1871
+    },
+    {
+      "query": "a glass of water, a lemon and a copper kettle on a kitchen table in morning light",
+      "image": "03-a-glass-of-water-a-lemon-and-a-copper-ke.png",
+      "timelapse": "03-a-glass-of-water-a-lemon-and-a-copper-ke.gif",
+      "agent": "claude",
+      "score": 8,
+      "reason": "The glass of water, lemon and copper kettle are all clearly recognizable on a wooden table with warm window light, but the flat style and fairly weak morning-light effect keep it from top marks.",
+      "seconds": 87.2,
+      "toolCalls": 106,
+      "steps": 62,
+      "colors": 742
+    },
+    {
+      "query": "an old fisherman with a white beard and a yellow raincoat, portrait",
+      "image": "04-an-old-fisherman-with-a-white-beard-and.png",
+      "timelapse": "04-an-old-fisherman-with-a-white-beard-and.gif",
+      "agent": "claude",
+      "score": 9,
+      "reason": "A clear, nicely drawn flat-style portrait of an old fisherman with a full white beard in a yellow sou'wester and raincoat, set against a rainy sea, which fits the query well.",
+      "seconds": 111.8,
+      "toolCalls": 103,
+      "steps": 116,
+      "colors": 649
+    },
+    {
+      "query": "a hummingbird hovering in front of a red hibiscus flower",
+      "image": "05-a-hummingbird-hovering-in-front-of-a-red.png",
+      "timelapse": "05-a-hummingbird-hovering-in-front-of-a-red.gif",
+      "agent": "claude",
+      "score": 8,
+      "reason": "A clearly recognizable hummingbird with blurred wings hovers in front of a large red hibiscus with stamen and leaves, in fitting colors and a pleasant flat style, though the shapes are somewhat simple.",
+      "seconds": 109.6,
+      "toolCalls": 112,
+      "steps": 95,
+      "colors": 764
+    },
+    {
+      "query": "a steam train crossing a stone arch bridge over a mountain gorge",
+      "image": "06-a-steam-train-crossing-a-stone-arch-brid.png",
+      "timelapse": "06-a-steam-train-crossing-a-stone-arch-brid.gif",
+      "agent": "claude",
+      "score": 8,
+      "reason": "A steam locomotive with smoke and red carriages crosses a clear stone arch bridge over a rocky gorge, with snowy mountains behind; the flat vector style is a bit simple and the bridge's proportions are slightly odd.",
+      "seconds": 188.6,
+      "toolCalls": 170,
+      "steps": 217,
+      "colors": 608
+    },
+    {
+      "query": "a koi pond seen from above with lily pads and three koi",
+      "image": "07-a-koi-pond-seen-from-above-with-lily-pad.png",
+      "timelapse": "07-a-koi-pond-seen-from-above-with-lily-pad.gif",
+      "agent": "claude",
+      "score": 8,
+      "reason": "Clear top-down pond with six lily pads, a lotus flower and three distinct koi (orange, yellow, kohaku) in a good composition, though the flat fish shapes are a bit stiff and have smudged bodies.",
+      "seconds": 122.6,
+      "toolCalls": 87,
+      "steps": 123,
+      "colors": 755
+    },
+    {
+      "query": "a hot air balloon festival over green hills at sunrise",
+      "image": "08-a-hot-air-balloon-festival-over-green-hi.png",
+      "timelapse": "08-a-hot-air-balloon-festival-over-green-hi.gif",
+      "agent": "claude",
+      "score": 9,
+      "reason": "Several colorful, clearly recognizable hot air balloons drift over rolling green hills with a rising sun and a warm sunrise gradient; it's clean and well composed, with only slightly simple flat styling.",
+      "seconds": 132.2,
+      "toolCalls": 130,
+      "steps": 115,
+      "colors": 1548
+    },
+    {
+      "query": "a cozy library with tall bookshelves, a reading chair and a fireplace",
+      "image": "09-a-cozy-library-with-tall-bookshelves-a-r.png",
+      "timelapse": "09-a-cozy-library-with-tall-bookshelves-a-r.gif",
+      "agent": "claude",
+      "score": 9,
+      "reason": "The image clearly shows tall bookshelves full of books, a green tufted reading chair with a book on it and a lit brick fireplace, all in warm cozy colors with a balanced layout; it loses a point because the chair is drawn flat and overlaps the shelf awkwardly.",
+      "seconds": 156.1,
+      "toolCalls": 130,
+      "steps": 228,
+      "colors": 694
+    }
+  ]
+}

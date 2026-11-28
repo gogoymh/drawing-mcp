@@ -60,15 +60,33 @@ function shorten(v, depth = 0) {
   return v;
 }
 
-/** Nearest-neighbour resize of RGBA pixels. */
-function resize(data, w, h, W, H) {
+/** Resize RGBA pixels: nearest neighbour when enlarging (crisp pixels), area average when shrinking (thin lines survive). */
+export function resize(data, w, h, W, H) {
   if (w === W && h === H) return data;
   const out = new Uint8ClampedArray(W * H * 4);
+  if (W >= w && H >= h) {
+    for (let y = 0; y < H; y++) {
+      const sy = Math.min(h - 1, Math.floor((y * h) / H));
+      for (let x = 0; x < W; x++) {
+        const s = (sy * w + Math.min(w - 1, Math.floor((x * w) / W))) * 4;
+        out.set(data.subarray(s, s + 4), (y * W + x) * 4);
+      }
+    }
+    return out;
+  }
+  const xs = Array.from({ length: W + 1 }, (_, x) => Math.min(w, Math.round((x * w) / W)));
   for (let y = 0; y < H; y++) {
-    const sy = Math.min(h - 1, Math.floor((y * h) / H));
+    const y0 = Math.floor((y * h) / H), y1 = Math.max(y0 + 1, Math.floor(((y + 1) * h) / H));
     for (let x = 0; x < W; x++) {
-      const s = (sy * w + Math.min(w - 1, Math.floor((x * w) / W))) * 4;
-      out.set(data.subarray(s, s + 4), (y * W + x) * 4);
+      const x0 = Math.min(xs[x], w - 1), x1 = Math.max(x0 + 1, xs[x + 1]);
+      let r = 0, g = 0, b = 0, a = 0;
+      for (let sy = y0; sy < y1; sy++) for (let sx = x0; sx < x1; sx++) {
+        const s = (sy * w + sx) * 4, al = data[s + 3];
+        r += data[s] * al; g += data[s + 1] * al; b += data[s + 2] * al; a += al;
+      }
+      const o = (y * W + x) * 4, n = (y1 - y0) * (x1 - x0);
+      if (a) { out[o] = r / a; out[o + 1] = g / a; out[o + 2] = b / a; }
+      out[o + 3] = a / n;
     }
   }
   return out;

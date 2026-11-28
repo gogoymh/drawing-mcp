@@ -1,0 +1,64 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { encodePNG, decodePNG } from '../src/png.js';
+import { timelapseGIF } from '../src/recorder.js';
+import { decodeGIF } from './gifdecode.js';
+import { ROOT } from './hard-common.js';
+
+const SIDE = 96, CELL = 32;
+
+/** A finished bench run of 9 queries; each picture grows a block row by row and has a 1px dark line at x = 1. */
+function fakeRun(dir) {
+  const runs = [];
+  for (let q = 0; q < 9; q++) {
+    const name = `0${q + 1}-scene-${q}`, frames = join(dir, name, 'frames'), color = [40 + q * 20, 200 - q * 15, 90 + q * 10, 255];
+    mkdirSync(frames, { recursive: true });
+    const pics = Array.from({ length: 6 }, (_, f) => {
+      const d = new Uint8ClampedArray(SIDE * SIDE * 4).fill(255);
+      for (let p = 0; p < Math.round((f / 5) * SIDE * 0.8) * SIDE; p++) d.set(color, p * 4);
+      if (f > 0) for (let y = 0; y < SIDE; y++) d.set([0, 0, 0, 255], (y * SIDE + 1) * 4);
+      return d;
+    });
+    pics.forEach((d, f) => writeFileSync(join(frames, `0000${f + 1}.png`), encodePNG(SIDE, SIDE, d)));
+    writeFileSync(join(dir, name, 'final.png'), encodePNG(SIDE, SIDE, pics.at(-1)));
+    writeFileSync(join(dir, name, 'timelapse.gif'), timelapseGIF(SIDE, SIDE, pics.map((d) => () => d)));
+    runs.push({ agent: 'claude', query: `a hard scene number ${q}`, dir: name, ok: true, score: 7, reason: 'ok', seconds: 1, toolCalls: 20, steps: 6, colors: 3 });
+  }
+  writeFileSync(join(dir, 'results.json'), JSON.stringify({ size: SIDE, startedAt: 'now', runs }));
+}
+
+test('hard: one bench/examples.js call rebuilds pictures, per-picture timelapses, the 3x3 GIF and the README block', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'dm-hard-'));
+  try {
+    const run = join(tmp, 'run'), out = join(tmp, 'examples', 'hard'), readme = join(tmp, 'README.md');
+    fakeRun(run);
+    writeFileSync(readme, '# x\n<!-- examples:start -->\nkeep\n<!-- examples:end -->\n<!-- hard:start -->\nold\n<!-- hard:end -->\ntail\n');
+    execFileSync(process.execPath, [join(ROOT, 'bench/examples.js'), run, '--out', out, '--readme', readme,
+      '--block', 'hard', '--cell', String(CELL), '--cols', '3', '--width', '240', '--clips'], { stdio: 'ignore', timeout: 30000 });
+    const meta = JSON.parse(readFileSync(join(out, 'examples.json'), 'utf8'));
+    assert.equal(meta.examples.length, 9);
+    assert.equal(readdirSync(out).filter((f) => f.endsWith('.png')).length, 9);
+    assert.equal(readdirSync(out).filter((f) => f.endsWith('.gif')).length, 10, '9 timelapses and the grid');
+    for (const e of meta.examples) assert.ok(decodeGIF(readFileSync(join(out, e.timelapse))).frames.length > 2, e.timelapse);
+    assert.equal(meta.timelapse.cell, CELL);
+    const gif = decodeGIF(readFileSync(join(out, 'timelapse.gif'))), gap = (gif.width - 3 * CELL) / 4;
+    assert.equal(gif.height, gif.width);
+    assert.ok(Number.isInteger(gap) && gap >= 0);
+    // The 1px line at x = 1 survives the shrink to a third of the size (area average, not nearest neighbour).
+    const last = gif.frames.at(-1).rgb, at = (x, y) => last[(y * gif.width + x) * 3];
+    for (let t = 0; t < 9; t++) {
+      const ox = gap + (t % 3) * (CELL + gap), oy = gap + Math.floor(t / 3) * (CELL + gap);
+      assert.ok(at(ox, oy + CELL - 2) < 200, `tile ${t} keeps the thin line: ${at(ox, oy + CELL - 2)}`);
+    }
+    assert.equal(decodePNG(readFileSync(join(out, meta.examples[0].image))).width, SIDE);
+    const md = readFileSync(readme, 'utf8');
+    assert.ok(md.includes('keep') && !md.includes('old') && md.endsWith('<!-- hard:end -->\ntail\n'), 'only the hard block changes');
+    assert.match(md, /<img src="examples\/hard\/timelapse\.gif"/);
+    assert.match(md, /\| \| \| \|\n\|:---:\|:---:\|:---:\|/);
+    assert.match(md, /width="240" alt="a hard scene number 0"><br>\*"a hard scene number 0"\*<br>7\/10 · <a href="examples\/hard\/01-a-hard-scene-number-0\.gif">timelapse<\/a>/);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+});

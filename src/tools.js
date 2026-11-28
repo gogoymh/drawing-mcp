@@ -526,7 +526,7 @@ export class DrawingBoard {
       try { this.previewUrl = await this.preview(); } catch (err) { this.log(`preview unavailable: ${err.message}`); }
     }
     const live = this.previewUrl ? ` Live preview for the user: ${this.previewUrl} (share this link; it updates as you paint).` : '';
-    return text(`Created a ${width}x${height} RGBA canvas${this.subject ? ` to draw "${this.subject}"` : ''}. Pick a brush (select_brush) and a color (select_color), then draw with stroke, draw_shape and fill. Put details on their own layer (add_layer) so mistakes stay easy to fix. Check your work with view_canvas.${live}`);
+    return text(`Created a ${width}x${height} RGBA canvas${this.subject ? ` to draw "${this.subject}"` : ''}. Pick a brush (select_brush) and a color (select_color), then draw with stroke, draw_shape and fill. Put details on their own layer (add_layer) so mistakes stay easy to fix. Check your work with view_canvas.${bigHint(width, height)}${live}`);
   }
 
   drawShape(a) {
@@ -565,6 +565,12 @@ export class DrawingBoard {
     }
     return text(`Erased ${n} pixel(s) of ${what} on layer "${layer.name}" with ${name}; they are now ${back}. Still selected: ${this.brushName} and rgba(${this.color.join(', ')}).`);
   }
+}
+
+/** Brush sizes are pixels and the defaults suit ~256px: on a big canvas, tell the agent how much to scale them. */
+export function bigHint(width, height) {
+  const k = Math.round(Math.max(width, height) / 256);
+  return k >= 2 ? ` This canvas is big: brush defaults are sized for about 256px, so pass size about ${k}x the default (pen ${3 * k}, brush ${10 * k}) and use broad shapes and many strokes for detail.` : '';
 }
 
 /** A brush from the table with the caller's overrides. */
