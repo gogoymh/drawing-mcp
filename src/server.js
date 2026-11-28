@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { TOOLS, DrawingBoard } from './tools.js';
 import { startPreview } from './preview.js';
 import { BRUSHES } from './canvas.js';
+import { Recorder } from './recorder.js';
 
 const SUPPORTED = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const SERVER_INFO = { name: 'drawing-mcp', title: 'Drawing MCP', version: '0.1.0' };
@@ -30,7 +31,7 @@ function drawPrompt({ subject, width, height } = {}) {
     '2. Plan the picture in layers: background, big shapes, details, highlights. Give each its own layer with add_layer, so a mistake is fixed by erasing, hiding (set_layer) or deleting that layer instead of undoing.',
     `3. For each layer pick a brush with select_brush (${Object.keys(BRUSHES).join(', ')}) and a color with select_color, then paint with draw_shape, stroke and fill.`,
     '4. Call view_canvas after each layer, compare with the subject, and fix mistakes (undo or paint over).',
-    '5. When it looks right, save_canvas to a .png file and report the path. new_canvas returns a live preview link: share it with the user at the start.',
+    '5. When it looks right, save_canvas to a .png file and report the path. new_canvas returns a live preview link: share it with the user at the start. save_timelapse saves the whole process as a GIF.',
   ].join('\n');
 }
 
@@ -52,6 +53,7 @@ export function startServer({ input = process.stdin, output = process.stdout, lo
   const previewOff = ['0', 'false', 'off'].includes(String(process.env.DRAWING_MCP_PREVIEW ?? '').toLowerCase());
   const board = new DrawingBoard({
     log,
+    recorder: new Recorder({ dir: process.env.DRAWING_MCP_RECORD, log }),
     preview: previewOff ? undefined : async () => {
       preview ??= startPreview({ board, log, port: Number(process.env.DRAWING_MCP_PREVIEW_PORT) || 0 }).catch((err) => { preview = null; throw err; });
       return (await preview).url;

@@ -3,6 +3,7 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { Canvas, BRUSHES, PALETTE, MAX_SIDE, parseColor } from './canvas.js';
 import { encodePNG } from './png.js';
+import { Recorder } from './recorder.js';
 
 const point = { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '[x, y] in pixels, origin top-left' };
 const points = { type: 'array', items: point };
@@ -139,10 +140,24 @@ export const TOOLS = [
     description: 'Save the picture (all visible layers composited) as a PNG file and return its absolute path.',
     inputSchema: { type: 'object', properties: { path: { type: 'string', description: 'Output file path, e.g. drawing.png' } }, required: ['path'] },
   },
+  {
+    name: 'save_timelapse',
+    description: 'Save the whole drawing process, from the blank canvas to the last stroke, as an animated GIF and return its absolute path.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Output file path, e.g. timelapse.gif' },
+        duration: { type: 'number', minimum: 1, maximum: 60, description: 'Playback seconds before the finished picture holds (default 8)' },
+      },
+      required: ['path'],
+    },
+  },
 ];
 
 /** Tools that change the picture: the live preview refreshes after each. */
 const MUTATING = new Set(['new_canvas', 'stroke', 'draw_shape', 'fill', 'undo', 'add_layer', 'select_layer', 'set_layer', 'merge_layers', 'delete_layer', 'select_brush', 'select_color']);
+/** Tools that can change how the picture looks: the recorder captures a frame after each (stroke records per stroke itself). */
+const DRAWS = new Set(['new_canvas', 'draw_shape', 'fill', 'undo', 'set_layer', 'merge_layers', 'delete_layer']);
 
 const text = (t) => ({ content: [{ type: 'text', text: t }] });
 const fail = (t) => ({ content: [{ type: 'text', text: t }], isError: true });
@@ -154,11 +169,12 @@ export class DrawingBoard {
    *   preview?: () => Promise<string | null>, onChange?: (rev: number) => void }} opts
    *   preview starts the live preview page on demand and returns its URL; onChange fires after every change to the picture.
    */
-  constructor({ elicit, log, preview, onChange } = {}) {
+  constructor({ elicit, log, preview, onChange, recorder } = {}) {
     this.elicit = elicit;
     this.log = log || (() => {});
     this.preview = preview;
     this.onChange = onChange;
+    this.recorder = recorder || new Recorder({ log: this.log });
     this.previewUrl = null;
     this.rev = 0;
     this.canvas = null;
@@ -190,11 +206,14 @@ export class DrawingBoard {
     const started = Date.now();
     try {
       const result = await this.dispatch(name, args || {});
+      if (DRAWS.has(name) && !result.isError) this.recorder.frame(this.canvas);
       if (MUTATING.has(name) && !result.isError) this.changed();
       this.log(`tool ${name} ok in ${Date.now() - started}ms${MUTATING.has(name) ? ` (rev ${this.rev})` : ''}`);
+      this.recorder.call(name, args, !result.isError, Date.now() - started, result.isError ? result.content[0].text : undefined);
       return result;
     } catch (err) {
       this.log(`tool ${name} failed: ${err.message}`);
+      this.recorder.call(name, args, false, Date.now() - started, err.message);
       return fail(err.message);
     }
   }
@@ -226,7 +245,7 @@ export class DrawingBoard {
         const list = a.strokes || (a.points ? [a.points] : null);
         if (!list || !list.length) throw new Error('Pass points (one stroke) or strokes (several)');
         c.snapshot();
-        for (const s of list) c.stroke(s, this.brush, this.color);
+        for (const s of list) { c.stroke(s, this.brush, this.color); this.recorder.frame(c); }
         return text(`Drew ${list.length} stroke(s) with ${this.brushName}.`);
       }
       case 'draw_shape': return this.drawShape(a);
@@ -285,6 +304,14 @@ export class DrawingBoard {
         writeFileSync(out, encodePNG(c.width, c.height, c.composite()));
         return text(`Saved ${c.width}x${c.height} PNG to ${out}`);
       }
+      case 'save_timelapse': {
+        if (!a.path) throw new Error('path is required');
+        const out = resolve(String(a.path));
+        const gif = this.recorder.gif({ duration: (a.duration ?? 8) * 1000 });
+        mkdirSync(dirname(out), { recursive: true });
+        writeFileSync(out, gif);
+        return text(`Saved a ${this.recorder.frames.length}-step timelapse GIF (${Math.round(gif.length / 1024)} KB) to ${out}`);
+      }
       default: throw new Error(`Unknown tool "${name}"`);
     }
   }
@@ -310,6 +337,7 @@ export class DrawingBoard {
       return fail('Canvas size is missing and this client cannot show a form. Ask the user for width, height and what to draw, then call new_canvas again with them.');
     }
     this.canvas = new Canvas(Math.round(+width), Math.round(+height), background ?? 'transparent');
+    this.recorder.reset();
     this.subject = subject ? String(subject) : '';
     if (this.preview && !this.previewUrl) {
       try { this.previewUrl = await this.preview(); } catch (err) { this.log(`preview unavailable: ${err.message}`); }
