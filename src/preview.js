@@ -6,7 +6,8 @@
 // GET /events      SSE stream: one "rev" event per change, one "feedback" event (unread count) per comment change
 // GET /feedback    the user's comments; POST /feedback {x, y, width?, height?, comment} adds one (JSON only)
 // GET /feedback/:id/before.png, /feedback/:id/after.png   crop of the comment area when it was left / when the agent resolved it
-// POST /feedback/:id/reopen   open a resolved comment again (JSON only)
+// GET /feedback/:id/:round/before.png, .../after.png       the same crops for an earlier round of a reopened comment
+// POST /feedback/:id/reopen {reason}   open a resolved comment again with a one-line reason (JSON only)
 import { createServer } from 'node:http';
 import { encodePNG } from './png.js';
 
@@ -54,6 +55,12 @@ button{font:600 12px system-ui;border:0;border-radius:8px;padding:6px 12px;curso
 background:conic-gradient(var(--chk) 25%,var(--card) 0 50%,var(--chk) 0 75%,var(--card) 0) 0 0/8px 8px}
 #fb figcaption{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin-top:3px;text-align:center}
 #fb .re{margin-top:8px;width:100%;background:var(--card);border:1px solid var(--line)}#fb .re:hover{border-color:var(--acc);color:var(--acc)}
+#fb .why{display:block;margin-top:4px;font-size:12px;color:#ff9f0a}
+#fb .ask{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;justify-content:flex-end}#fb .ask input{flex:1 1 100%;min-width:0;border:1px solid var(--line);border-radius:8px;padding:6px 8px;font:inherit;font-size:12px;background:var(--card);color:var(--fg);outline:none}
+#fb .ask input:focus{border-color:var(--acc)}#fb .ask button{padding:6px 8px}
+#fb details{margin-top:8px;border-top:1px solid var(--line);padding-top:6px}#fb summary{cursor:pointer;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);list-style:none}
+#fb summary::-webkit-details-marker{display:none}#fb summary::before{content:'›';display:inline-block;margin-right:6px;transition:transform .15s}#fb details[open] summary::before{transform:rotate(90deg)}
+#fb .hr{margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}#fb .hr:first-of-type{border-top:0;padding-top:0}#fb .hr b{font-size:11px;font-weight:600;color:var(--mute)}#fb .hr .cmp{margin-top:4px}
 #play{display:none;margin-left:8px}#play.on{display:inline-block}#play.go{background:var(--acc);color:#fff}.playing #ov{pointer-events:none}
 @media (max-width:640px){main{flex-direction:column}aside{width:auto;border-left:0;border-top:1px solid var(--line)}#img{max-width:calc(100vw - 32px);max-height:60vh}#stage{padding:16px}}
 </style></head><body>
@@ -83,17 +90,41 @@ if(f.width){Object.assign(d.style,{left:f.x*k+'px',top:f.y*k+'px',width:f.width*
 if(n){const b=document.createElement('b');b.textContent=n;d.appendChild(b)}return d}
 function drawMarks(){const ov=$('ov');ov.replaceChildren();if(!dims)return;
 items.forEach(f=>ov.appendChild(mark(f.box||f.point,f.id,f.resolved?'done':'')));if(draft)ov.appendChild(mark(draft,'','draft'))}
-function render(unread){$('badge').textContent=unread;$('badge').classList.toggle('on',unread>0);document.title=(unread?'('+unread+') ':'')+'Drawing preview';
-$('fb').replaceChildren(...items.slice().reverse().map(f=>{const li=document.createElement('li');li.className=f.resolved?'done':'';
-const n=document.createElement('span');n.className='n';n.textContent='#'+f.id;const c=document.createElement('span');c.className='c';c.textContent=f.comment;
-const s=document.createElement('span');s.className='s'+(f.read?'':' new');s.textContent=f.resolved?' · resolved':f.read?' · seen by agent':f.reopened?' · reopened':' · new';li.append(n,c,s);
-if(f.reply){const r=document.createElement('span');r.className='r';r.textContent='↳ '+f.reply;li.append(r)}
-if(f.resolved&&f.crop&&f.crop.after){li.append(compare(f));const b=document.createElement('button');b.className='re';b.textContent='Reopen';b.title='Not right yet? Send it back to the agent';b.onclick=()=>reopen(f.id,b);li.append(b)}return li}));drawMarks()}
-function compare(f){const d=document.createElement('div');d.className='cmp';d.style.setProperty('--ar',f.crop.width+'/'+f.crop.height);
+let asking=null,held=null,unreadNow=0;const openHist=new Set();
+function render(unread){unreadNow=unread;if(asking&&asking.el&&document.activeElement===asking.el){held=unread;return}held=null;
+$('badge').textContent=unread;$('badge').classList.toggle('on',unread>0);document.title=(unread?'('+unread+') ':'')+'Drawing preview';
+if(asking&&!items.some(f=>f.id===asking.id&&f.resolved))asking=null;
+$('fb').replaceChildren(...items.slice().reverse().map(card));drawMarks()}
+function span(cls,t){const e=document.createElement('span');e.className=cls;e.textContent=t;return e}
+function card(f){const li=document.createElement('li');li.className=f.resolved?'done':'';const h=f.history||[];
+li.append(span('n','#'+f.id),span('c',f.comment),span('s'+(f.read?'':' new'),f.resolved?' · resolved':f.read?' · seen by agent':f.reopened?' · reopened':' · new'));
+if(f.reply)li.append(span('r','↳ '+f.reply));
+if(!f.resolved&&h.length)li.append(span('why','↺ '+h[h.length-1].reason));
+if(f.resolved&&f.crop&&f.crop.after){li.append(compare(f,'feedback/'+f.id+'/',f.resolvedAt||''));li.append(asking&&asking.id===f.id?askRow(f):reopenButton(f))}
+if(h.length)li.append(history(f,h));return li}
+function reopenButton(f){const b=document.createElement('button');b.className='re';b.textContent='Reopen';b.title='Not right yet? Send it back to the agent';
+b.onclick=()=>{asking={id:f.id,value:'',focus:true};render(unreadNow)};return b}
+function askRow(f){const d=document.createElement('div');d.className='ask';const i=document.createElement('input');i.maxLength=200;i.placeholder='What is still wrong?';i.value=asking.value;
+i.setAttribute('aria-label','Why reopen #'+f.id);asking.el=i;
+const no=document.createElement('button');no.textContent='Cancel';const go=document.createElement('button');go.className='go';go.textContent='Reopen';
+for(const b of [no,go])b.addEventListener('pointerdown',e=>e.preventDefault()); // keep the input focused while a button is pressed
+const send=()=>{const reason=i.value.trim();if(!reason){i.focus();return}reopen(f.id,reason,go)};
+i.addEventListener('input',()=>{asking.value=i.value});
+i.addEventListener('keydown',e=>{if(e.isComposing||e.keyCode===229)return;if(e.key==='Enter'){e.preventDefault();send()}else if(e.key==='Escape'){e.preventDefault();no.onclick()}});
+i.addEventListener('blur',()=>{if(held!=null)render(held)});
+no.onclick=()=>{asking=null;render(unreadNow)};go.onclick=send;
+d.append(i,no,go);if(asking.focus){asking.focus=false;setTimeout(()=>i.focus(),0)}return d}
+function history(f,h){const d=document.createElement('details');d.open=openHist.has(f.id);
+d.addEventListener('toggle',()=>{d.open?openHist.add(f.id):openHist.delete(f.id)});
+const sm=document.createElement('summary');sm.textContent='History · '+h.length+(h.length>1?' rounds':' round');d.append(sm);
+for(const r of h){const row=document.createElement('div');row.className='hr';const t=document.createElement('b');t.textContent='Round '+r.round;row.append(t);
+if(f.crop)row.append(compare(f,'feedback/'+f.id+'/'+r.round+'/',r.round));
+row.append(span('r','↳ '+(r.reply||'No reply')),span('why','↺ '+r.reason));d.append(row)}return d}
+function compare(f,base,v){const d=document.createElement('div');d.className='cmp';d.style.setProperty('--ar',f.crop.width+'/'+f.crop.height);
 for(const w of ['before','after']){const fg=document.createElement('figure'),im=document.createElement('img'),cap=document.createElement('figcaption');
-im.alt=w+' #'+f.id;im.loading='lazy';im.src='feedback/'+f.id+'/'+w+'.png?v='+encodeURIComponent(f.resolvedAt||'');cap.textContent=w==='before'?'Before':'After';fg.append(im,cap);d.append(fg)}return d}
-async function reopen(id,b){b.disabled=true;try{const r=await fetch('feedback/'+id+'/reopen',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
-if(!r.ok){alert((await r.json()).error);return}loadFeedback()}finally{b.disabled=false}}
+im.alt=w+' #'+f.id;im.loading='lazy';im.src=base+w+'.png?v='+encodeURIComponent(v);cap.textContent=w==='before'?'Before':'After';fg.append(im,cap);d.append(fg)}return d}
+async function reopen(id,reason,b){b.disabled=true;try{const r=await fetch('feedback/'+id+'/reopen',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({reason})});
+if(!r.ok){alert((await r.json()).error);return}asking=null;await loadFeedback()}finally{b.disabled=false}}
 async function loadFeedback(){const d=await (await fetch('feedback')).json();items=d.feedback;render(d.unread)}
 function openPop(){const p=$('pop'),k=scale(),f=draft;p.style.display='block';
 const fw=$('frame').clientWidth,x=Math.min(Math.max(0,(f.x+(f.width||0))*k+8),Math.max(0,fw-248));p.style.left=x+'px';p.style.top=Math.max(0,f.y*k)+'px';$('txt').value='';$('txt').focus()}
@@ -133,38 +164,32 @@ export function startPreview({ board, log = () => {}, port = 0, host = '127.0.0.
   const server = createServer((req, res) => {
     const path = (req.url || '/').split('?')[0];
     const json = (code, body) => res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body));
-    if (path === '/feedback' && req.method === 'POST') {
+    /** Read a small JSON body, then answer with code and what act returns. */
+    const postJSON = (what, code, act) => {
       res.setHeader('connection', 'close');
       // JSON only: a cross-site form cannot send application/json without a CORS preflight, which this server never answers.
       if (!/^application\/json\b/.test(req.headers['content-type'] || '')) { json(415, { error: 'Send JSON' }); return; }
       let body = '';
       req.setEncoding('utf8');
-      req.on('data', (d) => { body += d; if (body.length > 8192) { json(413, { error: 'Comment too large' }); req.destroy(); } });
+      req.on('data', (d) => { body += d; if (body.length > 8192) { json(413, { error: 'Request too large' }); req.destroy(); } });
       req.on('end', () => {
         if (res.writableEnded) return;
-        try { json(201, board.addFeedback(JSON.parse(body))); }
-        catch (err) { log(`preview feedback rejected: ${err.message}`); json(400, { error: err.message }); }
+        try { json(code, act(body.trim() ? JSON.parse(body) : {})); }
+        catch (err) { log(`preview ${what} rejected: ${err.message}`); json(400, { error: err.message }); }
       });
-      return;
-    }
+    };
+    if (path === '/feedback' && req.method === 'POST') { postJSON('feedback', 201, (b) => board.addFeedback(b)); return; }
     const reopen = req.method === 'POST' && path.match(/^\/feedback\/(\d+)\/reopen$/);
-    if (reopen) {
-      res.setHeader('connection', 'close');
-      if (!/^application\/json\b/.test(req.headers['content-type'] || '')) { json(415, { error: 'Send JSON' }); return; }
-      req.resume();
-      req.on('end', () => {
-        try { json(200, board.reopenFeedback(+reopen[1])); }
-        catch (err) { log(`preview reopen rejected: ${err.message}`); json(400, { error: err.message }); }
-      });
-      return;
-    }
+    if (reopen) { postJSON('reopen', 200, (b) => board.reopenFeedback(+reopen[1], b.reason)); return; }
     if (req.method !== 'GET') { res.writeHead(405).end(); return; }
-    const crop = path.match(/^\/feedback\/(\d+)\/(before|after)\.png$/);
+    const crop = path.match(/^\/feedback\/(\d+)\/(?:(\d+)\/)?(before|after)\.png$/);
     if (crop) {
       res.setHeader('connection', 'close');
-      const png = board.feedbackCrop(+crop[1], crop[2]);
+      const png = board.feedbackCrop(+crop[1], crop[3], crop[2]);
       if (!png) { res.writeHead(404, { 'content-type': 'text/plain' }).end('No such crop'); return; }
-      res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' }).end(png);
+      // A versioned URL (?v=) never changes its picture, so the page can redraw the list without flicker.
+      const cache = /[?&]v=/.test(req.url) ? 'private, max-age=86400, immutable' : 'no-store';
+      res.writeHead(200, { 'content-type': 'image/png', 'cache-control': cache }).end(png);
       return;
     }
     if (path !== '/events') res.setHeader('connection', 'close'); // one-shot fetches: don't hold sockets open

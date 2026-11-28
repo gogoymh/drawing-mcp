@@ -59,8 +59,8 @@ test('card shows before/after thumbnails side by side with a Reopen button', asy
     const js = html.match(/<script>([\s\S]*)<\/script>/)[1];
     new Function(js); // the page script must parse
     assert.match(html, /#fb \.cmp\{display:flex/);
-    assert.match(js, /f\.resolved&&f\.crop&&f\.crop\.after\)\{li\.append\(compare\(f\)\)/);
-    assert.match(js, /'feedback\/'\+f\.id\+'\/'\+w\+'\.png/);
+    assert.match(js, /f\.resolved&&f\.crop&&f\.crop\.after\)\{li\.append\(compare\(f,'feedback\/'\+f\.id\+'\/'/);
+    assert.match(js, /im\.src=base\+w\+'\.png\?v='/);
     assert.match(js, /b\.textContent='Reopen'/);
     assert.match(js, /fetch\('feedback\/'\+id\+'\/reopen',\{method:'POST'/);
     // run the card renderer against a fake DOM and check what one resolved card holds
@@ -84,22 +84,23 @@ test('reopen from the page sends a resolved comment back to the agent', async ()
   const { c, post, list, png } = await setup();
   try {
     await post('feedback', { x: 3, y: 4, comment: 'door here' });
-    assert.equal((await post('feedback/1/reopen')).status, 400, 'an open comment cannot be reopened');
+    assert.equal((await post('feedback/1/reopen', { reason: 'x' })).status, 400, 'an open comment cannot be reopened');
     await c.call('get_feedback', { image: false });
     await c.call('resolve_feedback', { ids: [1], reply: 'Added a door' });
-    assert.equal((await post('feedback/9/reopen')).status, 400);
-    const r = await post('feedback/1/reopen');
+    assert.equal((await post('feedback/9/reopen', { reason: 'x' })).status, 400);
+    const r = await post('feedback/1/reopen', { reason: 'Door is too small' });
     assert.equal(r.status, 200);
     const f = (await list()).feedback[0];
     assert.equal(f.resolved, false); assert.equal(f.read, false); assert.equal(f.reopened, 1);
-    assert.equal(f.reply, undefined); assert.equal(f.prevReply, 'Added a door');
+    assert.equal(f.reply, undefined);
+    assert.deepEqual(f.history.map((h) => [h.round, h.reply, h.reason]), [[1, 'Added a door', 'Door is too small']]);
     assert.equal(f.crop.after, false, 'old after crop is dropped');
     assert.equal(await png('feedback/1/after.png'), 404);
     assert.equal((await list()).unread, 1);
     const hint = await c.call('select_color', { color: 'red' });
     assert.match(hint.content.at(-1).text, /1 new comment\(s\).*get_feedback/);
     const g = await c.call('get_feedback', { image: false });
-    assert.match(g.content[0].text, /#1 .*\(reopened: the user was not happy with "Added a door"\).*door here/);
+    assert.match(g.content[0].text, /#1 .*\(reopened 1x\).*door here\n   round 1: you replied "Added a door", the user reopened it: "Door is too small"/);
     await c.call('resolve_feedback', { ids: [1], reply: 'Bigger door' });
     assert.equal((await list()).feedback[0].crop.after, true);
   } finally { c.close(); }
