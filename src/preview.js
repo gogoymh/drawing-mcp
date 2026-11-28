@@ -1,6 +1,7 @@
 // Live preview: a tiny local web page that shows the canvas while the agent paints.
 // GET /            the page (pushes updates over Server-Sent Events, no polling)
 // GET /canvas.png  the composited canvas (encoded on demand, cached per revision)
+// GET /animation.png  in animation mode, every frame as a looping APNG (cached per revision)
 // GET /state       { rev, width, height, subject, layers, brush, color }
 // GET /events      SSE stream: one "rev" event per change, one "feedback" event (unread count) per comment change
 // GET /feedback    the user's comments; POST /feedback {x, y, width?, height?, comment} adds one (JSON only)
@@ -53,20 +54,23 @@ button{font:600 12px system-ui;border:0;border-radius:8px;padding:6px 12px;curso
 background:conic-gradient(var(--chk) 25%,var(--card) 0 50%,var(--chk) 0 75%,var(--card) 0) 0 0/8px 8px}
 #fb figcaption{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin-top:3px;text-align:center}
 #fb .re{margin-top:8px;width:100%;background:var(--card);border:1px solid var(--line)}#fb .re:hover{border-color:var(--acc);color:var(--acc)}
+#play{display:none;margin-left:8px}#play.on{display:inline-block}#play.go{background:var(--acc);color:#fff}.playing #ov{pointer-events:none}
 @media (max-width:640px){main{flex-direction:column}aside{width:auto;border-left:0;border-top:1px solid var(--line)}#img{max-width:calc(100vw - 32px);max-height:60vh}#stage{padding:16px}}
 </style></head><body>
-<header id="hd"><span class="dot"></span><b>Drawing preview</b><span id="subj"></span><span id="meta">waiting for a canvas…</span></header>
+<header id="hd"><span class="dot"></span><b>Drawing preview</b><span id="subj"></span><span id="meta">waiting for a canvas…</span><button id="play" title="Play every frame in a loop">Play</button></header>
 <main><div id="stage"><div id="frame"><img id="img" alt="canvas"><div id="ov" title="Click a spot or drag a box to comment"></div>
 <div id="pop"><textarea id="txt" maxlength="500" placeholder="What should change here?"></textarea><div><button id="cancel">Cancel</button><button id="send" class="go">Send</button></div></div></div></div>
 <aside><h2 class="fb">Feedback <span id="badge" title="Comments the agent has not read yet"></span></h2><p id="hint">Click a spot or drag a box on the picture to comment.</p><ul id="fb"></ul>
 <h2 style="margin-top:20px">Layers</h2><ol id="layers"></ol><h2>Brush</h2><div id="brush"></div></aside></main>
 <script>
-const $=(id)=>document.getElementById(id);let shown=-1,busy=false,want=0;
+const $=(id)=>document.getElementById(id);let shown=-1,busy=false,want=0,frame=null,playing=false;
 async function refresh(){if(busy)return;busy=true;try{while(want!==shown){const r=want;
 const s=await (await fetch('state')).json();if(!s.width){shown=r;break}
-await new Promise((ok)=>{const im=new Image();im.onload=im.onerror=()=>{$('img').src=im.src;ok()};im.src='canvas.png?rev='+s.rev});
+await new Promise((ok)=>{const im=new Image();im.onload=im.onerror=()=>{$('img').src=im.src;ok()};frame=s.animation?s.animation.frame:null;if(!s.animation)playing=false;document.body.classList.toggle('playing',playing);
+$('play').classList.toggle('on',!!s.animation);$('play').classList.toggle('go',playing);$('play').textContent=playing?'Show frame':'Play';
+im.src=(playing?'animation.png':'canvas.png')+'?rev='+s.rev});
 const sc=Math.max(1,Math.floor(512/Math.max(s.width,s.height)));$('img').style.width=s.width*sc+'px';
-$('subj').textContent=s.subject?'· '+s.subject:'';$('meta').textContent=s.width+'×'+s.height+' · rev '+s.rev;
+$('subj').textContent=s.subject?'· '+s.subject:'';$('meta').textContent=s.width+'×'+s.height+(s.animation?(playing?' · all '+s.animation.frameCount+' frames':' · frame '+s.animation.frame+'/'+s.animation.frameCount)+' · '+s.animation.fps+' fps':'')+' · rev '+s.rev;
 $('layers').innerHTML=s.layers.map(l=>'<li class="'+(l.active?'on ':'')+(l.visible?'':'off')+'"><span></span><span></span></li>').join('');
 [...$('layers').children].forEach((li,i)=>{li.children[0].textContent=s.layers[i].name;li.children[1].textContent=Math.round(s.layers[i].opacity*100)+'%'});
 $('brush').innerHTML='<span id="sw"></span><span></span>';$('sw').style.background='rgba('+s.color.slice(0,3).join(',')+','+s.color[3]/255+')';
@@ -101,8 +105,9 @@ $('ov').addEventListener('pointerup',()=>{if(!drag)return;drag=null;openPop()});
 $('cancel').onclick=closePop;
 $('txt').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('send').click()}else if(e.key==='Escape')closePop()});
 $('send').onclick=async()=>{const comment=$('txt').value.trim();if(!comment||!draft)return;$('send').disabled=true;
-try{const r=await fetch('feedback',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...draft,comment})});
+try{const r=await fetch('feedback',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...draft,comment,frame})});
 if(!r.ok){alert((await r.json()).error);return}closePop();loadFeedback()}finally{$('send').disabled=false}};
+$('play').onclick=()=>{playing=!playing;closePop();shown=-1;refresh()};
 addEventListener('resize',drawMarks);
 function connect(){const es=new EventSource('events');es.onopen=()=>$('hd').classList.add('live');
 es.addEventListener('rev',(e)=>{want=+e.data;refresh()});es.addEventListener('feedback',()=>loadFeedback());es.onerror=()=>$('hd').classList.remove('live');}
@@ -116,11 +121,12 @@ connect();
 export function startPreview({ board, log = () => {}, port = 0, host = '127.0.0.1' }) {
   const clients = new Set();
   let cache = { rev: -1, png: null };
+  let movie = { rev: -1, png: null };
 
   const state = () => {
     const c = board.canvas;
     return c
-      ? { rev: board.rev, width: c.width, height: c.height, subject: board.subject, layers: c.layerInfo(), brush: board.brushName, color: board.color, unread: board.unread() }
+      ? { rev: board.rev, width: c.width, height: c.height, subject: board.subject, layers: c.layerInfo(), brush: board.brushName, color: board.color, unread: board.unread(), ...(board.animation && { animation: board.animationInfo() }) }
       : { rev: board.rev, unread: 0 };
   };
 
@@ -177,6 +183,14 @@ export function startPreview({ board, log = () => {}, port = 0, host = '127.0.0.
         log(`preview encoded rev ${board.rev} (${c.width}x${c.height}, ${cache.png.length} bytes) in ${Date.now() - t}ms`);
       }
       res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store', 'x-rev': String(cache.rev) }).end(cache.png);
+    } else if (path === '/animation.png') {
+      if (!board.animation) { res.writeHead(404, { 'content-type': 'text/plain' }).end('No animation'); return; }
+      if (movie.rev !== board.rev || !movie.png) {
+        const t = Date.now();
+        movie = { rev: board.rev, png: board.animationPNG() };
+        log(`preview encoded animation rev ${board.rev} (${board.animation.frames.length} frames, ${movie.png.length} bytes) in ${Date.now() - t}ms`);
+      }
+      res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store', 'x-rev': String(movie.rev) }).end(movie.png);
     } else if (path === '/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
       res.write(`retry: 1000\nevent: rev\ndata: ${board.rev}\n\nevent: feedback\ndata: ${board.unread()}\n\n`);

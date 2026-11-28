@@ -118,6 +118,11 @@ export class Canvas {
   get data() { return this.layers[this.active].data; }
   set data(v) { this.layers[this.active] = { ...this.layers[this.active], data: v }; }
 
+  /** Fork the current layers with fresh undo history. Drawing must snapshot before writing shared pixels. */
+  fork() {
+    return Object.assign(Object.create(Canvas.prototype), this, { layers: this.layers.slice(), history: [] });
+  }
+
   /**
    * Remember the current state for undo. Cheap: it keeps references to the layer objects.
    * draw=true (before painting) gives the active layer a fresh pixel copy, so only that one layer is copied.

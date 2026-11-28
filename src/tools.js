@@ -1,14 +1,23 @@
 // MCP tool definitions and handlers for the drawing board.
-import { writeFileSync, mkdirSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { writeFileSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { Canvas, BRUSHES, BRUSH_GROUPS, PALETTE, MAX_SIDE, parseColor } from './canvas.js';
-import { encodePNG } from './png.js';
+import { encodeAPNG, encodePNG } from './png.js';
 import { Recorder } from './recorder.js';
 
 const point = { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '[x, y] in pixels, origin top-left' };
 const points = { type: 'array', items: point };
 const layerRef = { type: ['string', 'integer'], description: 'Layer name or index (0 = bottom)' };
 const ERASERS = Object.keys(BRUSHES).filter((k) => BRUSHES[k].erase);
+const MAX_FRAMES = 120;
+const MAX_FPS = 60;
+const canvasProps = {
+  width: { type: 'integer', minimum: 1, maximum: MAX_SIDE, description: 'Canvas width in pixels' },
+  height: { type: 'integer', minimum: 1, maximum: MAX_SIDE, description: 'Canvas height in pixels' },
+  subject: { type: 'string', description: 'What the user wants drawn' },
+  background: { description: 'Background color (default transparent)', type: 'string' },
+};
+const frameIndex = { type: 'integer', minimum: 1, maximum: MAX_FRAMES };
 const shapeProps = {
   x: { type: 'number', description: 'rectangle: left' }, y: { type: 'number', description: 'rectangle: top' },
   width: { type: 'number' }, height: { type: 'number' },
@@ -23,14 +32,46 @@ export const TOOLS = [
   {
     name: 'new_canvas',
     description: 'Start a drawing: create an empty RGBA canvas. Leave width, height or subject out to ask the user for them (the client shows a form). Call this first.',
+    inputSchema: { type: 'object', properties: canvasProps },
+  },
+  {
+    name: 'new_animation',
+    description: 'Start a frame-by-frame drawing with independent layered canvases. Starts on frame 1. Use the normal drawing tools, select_frame to move forward or revise earlier frames, and save_animation to export playback.',
     inputSchema: {
       type: 'object',
       properties: {
-        width: { type: 'integer', minimum: 1, maximum: MAX_SIDE, description: 'Canvas width in pixels' },
-        height: { type: 'integer', minimum: 1, maximum: MAX_SIDE, description: 'Canvas height in pixels' },
-        subject: { type: 'string', description: 'What the user wants drawn' },
-        background: { description: 'Background color (default transparent)', type: 'string' },
+        ...canvasProps,
+        frames: { type: 'integer', minimum: 1, maximum: MAX_FRAMES, default: 24, description: 'Number of frames to draw' },
+        fps: { type: 'integer', minimum: 1, maximum: MAX_FPS, default: 24, description: 'Playback frames per second' },
       },
+      required: ['width', 'height'],
+    },
+  },
+  {
+    name: 'select_frame',
+    description: 'Switch the drawing tools and live preview to a numbered animation frame. With copyFrom, replace the target frame with a copy of that source frame and its layers.',
+    inputSchema: {
+      type: 'object',
+      properties: { frame: frameIndex, copyFrom: { ...frameIndex, description: 'Optional source frame to copy over the target' } },
+      required: ['frame'],
+    },
+  },
+  {
+    name: 'save_frames',
+    description: 'Save the animation as numbered RGBA PNGs in playback order, including blank frames.',
+    inputSchema: {
+      type: 'object',
+      properties: { directory: { type: 'string', description: 'New or empty output directory' } },
+      required: ['directory'],
+    },
+  },
+  {
+    name: 'save_animation',
+    description: 'Save all drawn animation frames as a looping animated PNG (APNG) at the configured FPS, preserving RGBA pixels.',
+    inputSchema: {
+      type: 'object',
+      properties: { path: { type: 'string', description: 'Output file path, e.g. animation.png' } },
+      required: ['path'],
     },
   },
   {
@@ -198,15 +239,15 @@ const MAX_FEEDBACK = 200;
 const MARKS = [[255, 59, 48], [0, 122, 255], [255, 149, 0], [175, 82, 222], [52, 199, 89]];
 
 /** Tools that change the picture: the live preview refreshes after each. */
-const MUTATING = new Set(['new_canvas', 'stroke', 'draw_shape', 'fill', 'erase', 'undo', 'add_layer', 'select_layer', 'set_layer', 'merge_layers', 'delete_layer', 'select_brush', 'select_color']);
+const MUTATING = new Set(['new_canvas', 'new_animation', 'select_frame', 'stroke', 'draw_shape', 'fill', 'erase', 'undo', 'add_layer', 'select_layer', 'set_layer', 'merge_layers', 'delete_layer', 'select_brush', 'select_color']);
 /** Tools that can change how the picture looks: the recorder captures a frame after each (stroke records per stroke itself). */
-const DRAWS = new Set(['new_canvas', 'draw_shape', 'fill', 'undo', 'set_layer', 'merge_layers', 'delete_layer']);
+const DRAWS = new Set(['new_canvas', 'new_animation', 'select_frame', 'draw_shape', 'fill', 'undo', 'set_layer', 'merge_layers', 'delete_layer']);
 
 const text = (t) => ({ content: [{ type: 'text', text: t }] });
 const fail = (t) => ({ content: [{ type: 'text', text: t }], isError: true });
 /** A comment as the agent and the page see it. */
 const feedbackView = (f) => ({ id: f.id, ...(f.width ? { box: { x: f.x, y: f.y, width: f.width, height: f.height } } : { point: { x: f.x, y: f.y } }),
-  comment: f.comment, rev: f.rev, read: f.read, resolved: f.resolved, ...(f.reply && { reply: f.reply }), created: f.created,
+  comment: f.comment, rev: f.rev, ...(f.frame != null && { frame: f.frame }), read: f.read, resolved: f.resolved, ...(f.reply && { reply: f.reply }), created: f.created,
   ...(f.crop && { crop: { ...f.crop, before: !!f.before, after: !!f.after } }), ...(f.resolvedAt && { resolvedAt: f.resolvedAt }),
   ...(f.reopened && { reopened: f.reopened }), ...(f.prevReply && { prevReply: f.prevReply }) });
 
@@ -250,6 +291,7 @@ export class DrawingBoard {
     this.previewUrl = null;
     this.rev = 0;
     this.canvas = null;
+    this.animation = null;
     this.subject = '';
     this.selectBrush({ brush: 'pen' });
     this.color = [...PALETTE.black];
@@ -268,8 +310,9 @@ export class DrawingBoard {
 
   status() {
     const c = this.canvas;
+    const frame = this.animation ? ` · frame ${this.animation.frame}/${this.animation.frames.length} at ${this.animation.fps} fps` : '';
     const layer = c && c.layers.length > 1 ? ` · layer: ${c.layers[c.active].name} (${c.active + 1}/${c.layers.length})` : '';
-    return `${c ? `Canvas ${c.width}x${c.height}` : 'No canvas'}${layer}${this.subject ? ` · subject: "${this.subject}"` : ''} · brush: ${this.brushName} (size ${this.brush.size}, opacity ${this.brush.opacity}) · color: rgba(${this.color.join(', ')})`;
+    return `${c ? `Canvas ${c.width}x${c.height}` : 'No canvas'}${frame}${layer}${this.subject ? ` · subject: "${this.subject}"` : ''} · brush: ${this.brushName} (size ${this.brush.size}, opacity ${this.brush.opacity}) · color: rgba(${this.color.join(', ')})`;
   }
 
   async call(name, args = {}) {
@@ -297,15 +340,18 @@ export class DrawingBoard {
     try { this.onChange?.(this.rev); } catch (err) { this.log(`preview notify failed: ${err.message}`); }
   }
 
-  unread() { return this.feedback.reduce((n, f) => n + (!f.read && !f.resolved), 0); }
+  currentFeedback() { return this.feedback.filter((f) => f.frame === this.animation?.frame); }
+
+  unread() { return this.currentFeedback().reduce((n, f) => n + (!f.read && !f.resolved), 0); }
 
   feedbackChanged() {
     try { this.onFeedback?.(); } catch (err) { this.log(`feedback notify failed: ${err.message}`); }
   }
 
   /** A comment from the preview page. Point: {x, y}; box: {x, y, width, height}; all in canvas pixels. */
-  addFeedback({ x, y, width, height, comment } = {}) {
+  addFeedback({ x, y, width, height, comment, frame } = {}) {
     const c = this.requireCanvas();
+    if (frame !== undefined && (frame ?? undefined) !== this.animation?.frame) throw new Error('The selected frame changed. Select the spot again.');
     comment = String(comment ?? '').trim();
     if (!comment) throw new Error('Write a comment');
     if (comment.length > MAX_COMMENT) throw new Error(`Comment is longer than ${MAX_COMMENT} characters`);
@@ -319,7 +365,7 @@ export class DrawingBoard {
       if (!(w >= 1 && h >= 1)) throw new Error('Box needs width and height of at least 1');
       box = { width: Math.min(w, c.width - x), height: Math.min(h, c.height - y) };
     }
-    const f = { id: ++this.feedbackId, x, y, ...box, comment, rev: this.rev, read: false, resolved: false, created: new Date().toISOString() };
+    const f = { id: ++this.feedbackId, x, y, ...box, comment, frame: this.animation?.frame, rev: this.rev, read: false, resolved: false, created: new Date().toISOString() };
     f.crop = cropArea(f, c.width, c.height);
     f.before = cropPNG(c, f.crop); // the spot as the user saw it, before the agent works on it
     this.feedback.push(f);
@@ -328,11 +374,11 @@ export class DrawingBoard {
     return feedbackView(f);
   }
 
-  feedbackList() { return this.feedback.map(feedbackView); }
+  feedbackList() { return this.currentFeedback().map(feedbackView); }
 
   getFeedback({ all = false, image = true }) {
     const c = this.requireCanvas();
-    const list = this.feedback.filter((f) => all || !f.resolved);
+    const list = this.currentFeedback().filter((f) => all || !f.resolved);
     const fresh = list.filter((f) => !f.read).length;
     for (const f of list) f.read = true;
     if (fresh) this.feedbackChanged();
@@ -347,7 +393,7 @@ export class DrawingBoard {
     if (!image) return text(body);
     const scale = Math.max(1, Math.min(16, Math.ceil(256 / Math.max(c.width, c.height))));
     const W = c.width * scale, H = c.height * scale;
-    const px = c.scaled(scale);
+    const px = scale === 1 ? c.composite().slice() : c.scaled(scale);
     const put = (x, y, col) => { if (x < 0 || y < 0 || x >= W || y >= H) return; const o = (y * W + x) * 4; px[o] = col[0]; px[o + 1] = col[1]; px[o + 2] = col[2]; px[o + 3] = 255; };
     const rect = (x0, y0, x1, y1, col) => {
       for (let t = 0; t < 2; t++) {
@@ -368,18 +414,19 @@ export class DrawingBoard {
 
   resolveFeedback({ ids, reply }) {
     if (!Array.isArray(ids) || !ids.length) throw new Error('Pass ids of the comments to resolve');
-    const missing = ids.filter((id) => !this.feedback.some((f) => f.id === +id));
+    const feedback = this.currentFeedback();
+    const missing = ids.filter((id) => !feedback.some((f) => f.id === +id));
     if (missing.length) throw new Error(`No comment with id ${missing.join(', ')}. Call get_feedback to see the ids.`);
     const note = reply == null ? '' : String(reply).trim().slice(0, MAX_COMMENT);
     const c = this.canvas;
-    for (const f of this.feedback) {
+    for (const f of feedback) {
       if (!ids.some((id) => +id === f.id)) continue;
       Object.assign(f, { resolved: true, read: true, resolvedAt: new Date().toISOString() }, note && { reply: note });
       if (c && f.crop) f.after = cropPNG(c, f.crop);
     }
-    this.log(`resolve_feedback: ${ids.length} resolved with before/after crops, ${this.feedback.filter((f) => !f.resolved).length} open`);
+    const open = feedback.filter((f) => !f.resolved).length;
+    this.log(`resolve_feedback: ${ids.length} resolved with before/after crops, ${open} open`);
     this.feedbackChanged();
-    const open = this.feedback.filter((f) => !f.resolved).length;
     return text(`Resolved ${ids.map((id) => `#${id}`).join(', ')}. ${open ? `${open} comment(s) still open.` : 'No open comments left.'}`);
   }
 
@@ -410,12 +457,24 @@ export class DrawingBoard {
   async dispatch(name, a) {
     switch (name) {
       case 'new_canvas': return this.newCanvas(a);
+      case 'new_animation': return this.newAnimation(a);
+      case 'select_frame': return this.selectFrame(a);
+      case 'save_frames': return this.saveFrames(a.directory);
+      case 'save_animation': {
+        if (!a.path) throw new Error('path is required');
+        const out = resolve(String(a.path));
+        const png = this.animationPNG();
+        const { frameCount, fps } = this.animationInfo();
+        mkdirSync(dirname(out), { recursive: true });
+        writeFileSync(out, png);
+        return text(`Saved a looping APNG with ${frameCount} frames at ${fps} fps to ${out}`);
+      }
       case 'get_palette':
         return text(JSON.stringify({
           brushes: Object.fromEntries(Object.entries(BRUSHES).map(([k, b]) => [k, { group: b.group, size: b.size, opacity: b.opacity, hardness: b.hardness, ...(b.tip && { tip: b.tip }), description: b.description }])),
           colors: PALETTE,
           current: { canvas: this.canvas && { width: this.canvas.width, height: this.canvas.height }, subject: this.subject, brush: this.brushName, ...this.brush, color: this.color,
-            layers: this.canvas?.layerInfo() ?? [], preview: this.previewUrl },
+            layers: this.canvas?.layerInfo() ?? [], preview: this.previewUrl, ...(this.animation && { animation: this.animationInfo() }) },
         }, null, 1));
       case 'select_brush': this.selectBrush(a); return text(`Selected ${this.status()}`);
       case 'select_color': this.color = parseColor(a.color); return text(`Selected color rgba(${this.color.join(', ')})`);
@@ -518,15 +577,85 @@ export class DrawingBoard {
     if (width == null || height == null) {
       return fail('Canvas size is missing and this client cannot show a form. Ask the user for width, height and what to draw, then call new_canvas again with them.');
     }
-    this.canvas = new Canvas(Math.round(+width), Math.round(+height), background ?? 'transparent');
+    const canvas = new Canvas(Math.round(+width), Math.round(+height), background ?? 'transparent');
+    const live = await this.startDrawing(canvas, subject);
+    return text(`Created a ${width}x${height} RGBA canvas${this.subject ? ` to draw "${this.subject}"` : ''}. Pick a brush (select_brush) and a color (select_color), then draw with stroke, draw_shape and fill. Put details on their own layer (add_layer) so mistakes stay easy to fix. Check your work with view_canvas.${bigHint(width, height)}${live}`);
+  }
+
+  async startDrawing(canvas, subject, animation = null) {
+    this.canvas = canvas;
+    this.animation = animation;
+    this.subject = subject ? String(subject) : '';
     this.recorder.reset();
     if (this.feedback.length) { this.feedback = []; this.feedbackChanged(); }
-    this.subject = subject ? String(subject) : '';
     if (this.preview && !this.previewUrl) {
       try { this.previewUrl = await this.preview(); } catch (err) { this.log(`preview unavailable: ${err.message}`); }
     }
-    const live = this.previewUrl ? ` Live preview for the user: ${this.previewUrl} (share this link; it updates as you paint).` : '';
-    return text(`Created a ${width}x${height} RGBA canvas${this.subject ? ` to draw "${this.subject}"` : ''}. Pick a brush (select_brush) and a color (select_color), then draw with stroke, draw_shape and fill. Put details on their own layer (add_layer) so mistakes stay easy to fix. Check your work with view_canvas.${bigHint(width, height)}${live}`);
+    return this.previewUrl ? ` Live preview for the user: ${this.previewUrl} (share this link; it updates as you paint).` : '';
+  }
+
+  async newAnimation({ width, height, subject, background, frames = 24, fps = 24 }) {
+    if (!Number.isInteger(frames) || frames < 1 || frames > MAX_FRAMES) throw new Error(`frames must be a whole number from 1 to ${MAX_FRAMES}`);
+    if (!Number.isInteger(fps) || fps < 1 || fps > MAX_FPS) throw new Error(`fps must be a whole number from 1 to ${MAX_FPS}`);
+    const blank = new Canvas(width, height, background ?? 'transparent');
+    const first = blank.fork();
+    const timeline = Array(frames).fill(null);
+    timeline[0] = first;
+    const live = await this.startDrawing(first, subject, { frames: timeline, blank, fps, frame: 1 });
+    return text(`Created a ${width}x${height} animation with ${frames} frames at ${fps} fps. Draw on frame 1 with the usual tools. Use select_frame to draw the other frames and save_animation for playback.${bigHint(width, height)}${live}`);
+  }
+
+  requireAnimation() {
+    if (!this.animation) throw new Error('No animation yet. Call new_animation first.');
+    return this.animation;
+  }
+
+  animationInfo() {
+    const { frames, fps, frame } = this.requireAnimation();
+    return { frame, frameCount: frames.length, fps };
+  }
+
+  selectFrame({ frame, copyFrom }) {
+    const animation = this.requireAnimation();
+    const { frames, blank } = animation;
+    const valid = (n) => Number.isInteger(n) && n >= 1 && n <= frames.length;
+    if (!valid(frame)) throw new Error(`frame must be a whole number from 1 to ${frames.length}`);
+    if (copyFrom !== undefined && (!valid(copyFrom) || copyFrom === frame)) {
+      throw new Error(`copyFrom must be a different frame number from 1 to ${frames.length}`);
+    }
+    const index = frame - 1;
+    if (copyFrom !== undefined) frames[index] = (frames[copyFrom - 1] ?? blank).fork();
+    frames[index] ??= blank.fork();
+    this.canvas = frames[index];
+    const switched = animation.frame !== frame;
+    animation.frame = frame;
+    if (switched) this.feedbackChanged();
+    return text(`Selected ${this.status()}`);
+  }
+
+  animationPNG() {
+    const { frames, blank, fps } = this.requireAnimation();
+    return encodeAPNG(blank.width, blank.height, frames.map((frame) => () => (frame ?? blank).composite()), fps);
+  }
+
+  saveFrames(directory) {
+    const { frames, blank } = this.requireAnimation();
+    if (typeof directory !== 'string' || !directory) throw new Error('directory is required');
+    const out = resolve(directory);
+    mkdirSync(dirname(out), { recursive: true });
+    const temp = mkdtempSync(join(dirname(out), '.drawing-mcp-'));
+    try {
+      frames.forEach((frame, i) => {
+        const name = `frame-${String(i + 1).padStart(4, '0')}.png`;
+        writeFileSync(join(temp, name), encodePNG(blank.width, blank.height, (frame ?? blank).composite()));
+      });
+      renameSync(temp, out);
+    } catch (err) {
+      rmSync(temp, { recursive: true, force: true });
+      if (err.code === 'ENOTEMPTY' || err.code === 'EEXIST') throw new Error(`Choose a new or empty output directory: ${out}`);
+      throw err;
+    }
+    return text(`Saved ${frames.length} numbered PNGs to ${out}`);
   }
 
   drawShape(a) {

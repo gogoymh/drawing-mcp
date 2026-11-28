@@ -28,25 +28,61 @@ function chunk(type, data) {
   return Buffer.concat([len, body, crc]);
 }
 
-/** Encode RGBA pixels (length width*height*4) into a PNG buffer. */
-export function encodePNG(width, height, rgba, level = 6) {
+function imageHeader(width, height) {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
   ihdr[8] = 8; // bit depth
   ihdr[9] = 6; // color type RGBA
+  return chunk('IHDR', ihdr);
+}
+
+function compressedPixels(width, height, rgba, level) {
   const stride = width * 4;
   const raw = Buffer.alloc((stride + 1) * height);
   for (let y = 0; y < height; y++) {
     raw[y * (stride + 1)] = 0; // filter: none
     Buffer.from(rgba.buffer, rgba.byteOffset + y * stride, stride).copy(raw, y * (stride + 1) + 1);
   }
+  return deflateSync(raw, { level });
+}
+
+/** Encode RGBA pixels (length width*height*4) into a PNG buffer. */
+export function encodePNG(width, height, rgba, level = 6) {
   return Buffer.concat([
-    SIGNATURE,
-    chunk('IHDR', ihdr),
-    chunk('IDAT', deflateSync(raw, { level })),
+    SIGNATURE, imageHeader(width, height),
+    chunk('IDAT', compressedPixels(width, height, rgba, level)),
     chunk('IEND', Buffer.alloc(0)),
   ]);
+}
+
+/** Encode a looping APNG, with one full RGBA frame per 1/fps seconds. */
+export function encodeAPNG(width, height, frames, fps) {
+  const control = Buffer.alloc(8);
+  control.writeUInt32BE(frames.length, 0);
+  // Zero plays means loop forever.
+  const parts = [SIGNATURE, imageHeader(width, height), chunk('acTL', control)];
+  let seq = 0;
+  for (const getPixels of frames) {
+    const frame = Buffer.alloc(26);
+    frame.writeUInt32BE(seq++, 0);
+    frame.writeUInt32BE(width, 4);
+    frame.writeUInt32BE(height, 8);
+    frame.writeUInt16BE(1, 20);
+    frame.writeUInt16BE(fps, 22);
+    // Full frames replace the previous pixels, including transparent areas.
+    parts.push(chunk('fcTL', frame));
+    const pixels = compressedPixels(width, height, getPixels(), 6);
+    if (seq === 1) {
+      parts.push(chunk('IDAT', pixels));
+    } else {
+      const index = Buffer.alloc(4);
+      index.writeUInt32BE(seq++, 0);
+      parts.push(chunk('fdAT', Buffer.concat([index, pixels])));
+    }
+  }
+  parts.push(chunk('IEND', Buffer.alloc(0)));
+  return Buffer.concat(parts);
 }
 
 function paeth(a, b, c) {
