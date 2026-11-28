@@ -152,7 +152,22 @@ export const TOOLS = [
       required: ['path'],
     },
   },
+  {
+    name: 'get_feedback',
+    description: 'Read the comments the user left on the live preview page. Each has an id, a point {x, y} or a box {x, y, width, height} in canvas pixels, and the comment. Returns the open (unresolved) ones plus the canvas with each spot outlined, and marks them read. Fix what they point at, then call resolve_feedback.',
+    inputSchema: { type: 'object', properties: { all: { type: 'boolean', default: false, description: 'Also list resolved comments' }, image: { type: 'boolean', default: true, description: 'Include the canvas with the comment spots outlined' } } },
+  },
+  {
+    name: 'resolve_feedback',
+    description: 'Mark preview comments as handled. They leave get_feedback and show as resolved on the preview page. An optional reply is shown to the user under each one.',
+    inputSchema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'integer' }, minItems: 1 }, reply: { type: 'string', description: 'Short note for the user, e.g. "Moved the sun left"' } }, required: ['ids'] },
+  },
 ];
+
+const MAX_COMMENT = 500;
+const MAX_FEEDBACK = 200;
+/** Outline color per comment number on the marked view (cycles). */
+const MARKS = [[255, 59, 48], [0, 122, 255], [255, 149, 0], [175, 82, 222], [52, 199, 89]];
 
 /** Tools that change the picture: the live preview refreshes after each. */
 const MUTATING = new Set(['new_canvas', 'stroke', 'draw_shape', 'fill', 'undo', 'add_layer', 'select_layer', 'set_layer', 'merge_layers', 'delete_layer', 'select_brush', 'select_color']);
@@ -161,6 +176,9 @@ const DRAWS = new Set(['new_canvas', 'draw_shape', 'fill', 'undo', 'set_layer', 
 
 const text = (t) => ({ content: [{ type: 'text', text: t }] });
 const fail = (t) => ({ content: [{ type: 'text', text: t }], isError: true });
+/** A comment as the agent and the page see it. */
+const feedbackView = (f) => ({ id: f.id, ...(f.width ? { box: { x: f.x, y: f.y, width: f.width, height: f.height } } : { point: { x: f.x, y: f.y } }),
+  comment: f.comment, rev: f.rev, read: f.read, resolved: f.resolved, ...(f.reply && { reply: f.reply }), created: f.created });
 
 /** One drawing session: a canvas plus the paint app's current brush and color. */
 export class DrawingBoard {
@@ -169,8 +187,11 @@ export class DrawingBoard {
    *   preview?: () => Promise<string | null>, onChange?: (rev: number) => void }} opts
    *   preview starts the live preview page on demand and returns its URL; onChange fires after every change to the picture.
    */
-  constructor({ elicit, log, preview, onChange, recorder } = {}) {
+  constructor({ elicit, log, preview, onChange, onFeedback, recorder } = {}) {
     this.elicit = elicit;
+    this.onFeedback = onFeedback;
+    this.feedback = [];
+    this.feedbackId = 0;
     this.log = log || (() => {});
     this.preview = preview;
     this.onChange = onChange;
@@ -208,6 +229,10 @@ export class DrawingBoard {
       const result = await this.dispatch(name, args || {});
       if (DRAWS.has(name) && !result.isError) this.recorder.frame(this.canvas);
       if (MUTATING.has(name) && !result.isError) this.changed();
+      const unread = this.unread();
+      if (unread && name !== 'get_feedback' && name !== 'new_canvas' && !result.isError && result.content?.at(-1)?.type === 'text') {
+        result.content.at(-1).text += `\n\nThe user left ${unread} new comment(s) on the preview. Call get_feedback to read them.`;
+      }
       this.log(`tool ${name} ok in ${Date.now() - started}ms${MUTATING.has(name) ? ` (rev ${this.rev})` : ''}`);
       this.recorder.call(name, args, !result.isError, Date.now() - started, result.isError ? result.content[0].text : undefined);
       return result;
@@ -221,6 +246,84 @@ export class DrawingBoard {
   changed() {
     this.rev++;
     try { this.onChange?.(this.rev); } catch (err) { this.log(`preview notify failed: ${err.message}`); }
+  }
+
+  unread() { return this.feedback.reduce((n, f) => n + (!f.read && !f.resolved), 0); }
+
+  feedbackChanged() {
+    try { this.onFeedback?.(); } catch (err) { this.log(`feedback notify failed: ${err.message}`); }
+  }
+
+  /** A comment from the preview page. Point: {x, y}; box: {x, y, width, height}; all in canvas pixels. */
+  addFeedback({ x, y, width, height, comment } = {}) {
+    const c = this.requireCanvas();
+    comment = String(comment ?? '').trim();
+    if (!comment) throw new Error('Write a comment');
+    if (comment.length > MAX_COMMENT) throw new Error(`Comment is longer than ${MAX_COMMENT} characters`);
+    if (this.feedback.filter((f) => !f.resolved).length >= MAX_FEEDBACK) throw new Error(`Too many open comments (${MAX_FEEDBACK})`);
+    const num = (v) => (v == null ? NaN : Math.round(+v));
+    x = num(x); y = num(y);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x >= c.width || y >= c.height) throw new Error(`Spot must be inside the ${c.width}x${c.height} canvas`);
+    let box = null;
+    if (width != null || height != null) {
+      const w = num(width), h = num(height);
+      if (!(w >= 1 && h >= 1)) throw new Error('Box needs width and height of at least 1');
+      box = { width: Math.min(w, c.width - x), height: Math.min(h, c.height - y) };
+    }
+    const f = { id: ++this.feedbackId, x, y, ...box, comment, rev: this.rev, read: false, resolved: false, created: new Date().toISOString() };
+    this.feedback.push(f);
+    this.log(`feedback #${f.id} added at ${x},${y}${box ? ` ${box.width}x${box.height}` : ''} (${comment.length} chars, ${this.unread()} unread)`);
+    this.feedbackChanged();
+    return feedbackView(f);
+  }
+
+  feedbackList() { return this.feedback.map(feedbackView); }
+
+  getFeedback({ all = false, image = true }) {
+    const c = this.requireCanvas();
+    const list = this.feedback.filter((f) => all || !f.resolved);
+    const fresh = list.filter((f) => !f.read).length;
+    for (const f of list) f.read = true;
+    if (fresh) this.feedbackChanged();
+    this.log(`get_feedback: ${list.length} listed, ${fresh} newly read`);
+    if (!list.length) return text(this.previewUrl ? `No open comments. The user can click or drag on ${this.previewUrl} to leave one.` : 'No open comments.');
+    const lines = list.map((f, i) => {
+      const where = f.width ? `box x=${f.x} y=${f.y} ${f.width}x${f.height}` : `point x=${f.x} y=${f.y}`;
+      return `#${f.id} [${where}]${f.resolved ? ' (resolved)' : ''}${image ? ` outline ${['red', 'blue', 'orange', 'purple', 'green'][i % MARKS.length]}` : ''}: ${f.comment}`;
+    });
+    const body = `${list.length} comment(s) from the user (canvas pixels, origin top-left):\n${lines.join('\n')}\n\nFix them, then call resolve_feedback with their ids.\nJSON: ${JSON.stringify(list.map(feedbackView))}`;
+    if (!image) return text(body);
+    const scale = Math.max(1, Math.min(16, Math.ceil(256 / Math.max(c.width, c.height))));
+    const W = c.width * scale, H = c.height * scale;
+    const px = c.scaled(scale);
+    const put = (x, y, col) => { if (x < 0 || y < 0 || x >= W || y >= H) return; const o = (y * W + x) * 4; px[o] = col[0]; px[o + 1] = col[1]; px[o + 2] = col[2]; px[o + 3] = 255; };
+    const rect = (x0, y0, x1, y1, col) => {
+      for (let t = 0; t < 2; t++) {
+        for (let x = x0 - t; x <= x1 + t; x++) { put(x, y0 - t, col); put(x, y1 + t, col); }
+        for (let y = y0 - t; y <= y1 + t; y++) { put(x0 - t, y, col); put(x1 + t, y, col); }
+      }
+    };
+    list.forEach((f, i) => {
+      const col = MARKS[i % MARKS.length];
+      if (f.width) rect(f.x * scale, f.y * scale, (f.x + f.width) * scale - 1, (f.y + f.height) * scale - 1, col);
+      else {
+        const cx = Math.round((f.x + 0.5) * scale), cy = Math.round((f.y + 0.5) * scale), r = Math.max(4, scale * 2);
+        rect(cx - r, cy - r, cx + r, cy + r, col);
+      }
+    });
+    return { content: [{ type: 'image', data: encodePNG(W, H, px).toString('base64'), mimeType: 'image/png' }, { type: 'text', text: body }] };
+  }
+
+  resolveFeedback({ ids, reply }) {
+    if (!Array.isArray(ids) || !ids.length) throw new Error('Pass ids of the comments to resolve');
+    const missing = ids.filter((id) => !this.feedback.some((f) => f.id === +id));
+    if (missing.length) throw new Error(`No comment with id ${missing.join(', ')}. Call get_feedback to see the ids.`);
+    const note = reply == null ? '' : String(reply).trim().slice(0, MAX_COMMENT);
+    for (const f of this.feedback) if (ids.some((id) => +id === f.id)) Object.assign(f, { resolved: true, read: true }, note && { reply: note });
+    this.log(`resolve_feedback: ${ids.length} resolved, ${this.feedback.filter((f) => !f.resolved).length} open`);
+    this.feedbackChanged();
+    const open = this.feedback.filter((f) => !f.resolved).length;
+    return text(`Resolved ${ids.map((id) => `#${id}`).join(', ')}. ${open ? `${open} comment(s) still open.` : 'No open comments left.'}`);
   }
 
   layersText() {
@@ -312,6 +415,8 @@ export class DrawingBoard {
         writeFileSync(out, gif);
         return text(`Saved a ${this.recorder.frames.length}-step timelapse GIF (${Math.round(gif.length / 1024)} KB) to ${out}`);
       }
+      case 'get_feedback': return this.getFeedback(a);
+      case 'resolve_feedback': return this.resolveFeedback(a);
       default: throw new Error(`Unknown tool "${name}"`);
     }
   }
@@ -338,6 +443,7 @@ export class DrawingBoard {
     }
     this.canvas = new Canvas(Math.round(+width), Math.round(+height), background ?? 'transparent');
     this.recorder.reset();
+    if (this.feedback.length) { this.feedback = []; this.feedbackChanged(); }
     this.subject = subject ? String(subject) : '';
     if (this.preview && !this.previewUrl) {
       try { this.previewUrl = await this.preview(); } catch (err) { this.log(`preview unavailable: ${err.message}`); }

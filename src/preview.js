@@ -2,7 +2,8 @@
 // GET /            the page (pushes updates over Server-Sent Events, no polling)
 // GET /canvas.png  the composited canvas (encoded on demand, cached per revision)
 // GET /state       { rev, width, height, subject, layers, brush, color }
-// GET /events      SSE stream: one "rev" event per change
+// GET /events      SSE stream: one "rev" event per change, one "feedback" event (unread count) per comment change
+// GET /feedback    the user's comments; POST /feedback {x, y, width?, height?, comment} adds one (JSON only)
 import { createServer } from 'node:http';
 import { encodePNG } from './png.js';
 
@@ -10,7 +11,7 @@ const PAGE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Drawing preview</title>
 <style>
-:root{--bg:#f5f5f7;--card:#fff;--fg:#1d1d1f;--mute:#86868b;--line:#e5e5ea;--chk:#e9e9ee;--dot:#30d158}
+:root{--bg:#f5f5f7;--card:#fff;--fg:#1d1d1f;--mute:#86868b;--line:#e5e5ea;--chk:#e9e9ee;--dot:#30d158;--acc:#0a84ff}
 @media (prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--fg:#f5f5f7;--mute:#98989d;--line:#2c2c2e;--chk:#2a2a2d}}
 *{box-sizing:border-box}html,body{margin:0;height:100%}
 body{background:var(--bg);color:var(--fg);font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column}
@@ -28,11 +29,30 @@ ol{list-style:none;margin:0 0 20px;padding:0;display:flex;flex-direction:column-
 li{display:flex;gap:8px;padding:6px 8px;border-radius:8px}li.on{background:var(--bg);font-weight:600}li.off{color:var(--mute);text-decoration:line-through}
 li span:last-child{margin-left:auto;color:var(--mute);font-weight:400}
 #brush{display:flex;align-items:center;gap:8px}#sw{width:18px;height:18px;border-radius:50%;border:1px solid var(--line)}
+#frame{position:relative}#ov{position:absolute;inset:0;cursor:crosshair;touch-action:none}
+.mk{position:absolute;border:2px solid var(--acc);border-radius:4px;background:color-mix(in srgb,var(--acc) 12%,transparent);pointer-events:none}
+.mk.pt{width:14px;height:14px;border-radius:50%;transform:translate(-50%,-50%);background:var(--acc);border-color:#fff;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+.mk.done{--acc:var(--mute);opacity:.55}.mk.draft{border-style:dashed}
+.mk b{position:absolute;top:-9px;left:-9px;min-width:18px;height:18px;border-radius:9px;background:var(--acc);color:#fff;font:600 11px/18px system-ui;text-align:center;padding:0 4px}
+.mk.pt b{top:-14px;left:8px}
+#pop{position:absolute;display:none;z-index:2;width:240px;padding:8px;border-radius:12px;background:var(--card);border:1px solid var(--line);box-shadow:0 8px 24px rgba(0,0,0,.25)}
+#pop textarea{width:100%;height:56px;resize:none;border:1px solid var(--line);border-radius:8px;padding:6px 8px;font:inherit;background:var(--bg);color:var(--fg);outline:none}
+#pop textarea:focus{border-color:var(--acc)}#pop div{display:flex;gap:6px;justify-content:flex-end;margin-top:6px}
+button{font:600 12px system-ui;border:0;border-radius:8px;padding:6px 12px;cursor:pointer;background:var(--bg);color:var(--fg)}button.go{background:var(--acc);color:#fff}button:disabled{opacity:.4}
+#badge{display:none;min-width:18px;height:18px;padding:0 6px;border-radius:9px;background:#ff3b30;color:#fff;font:700 11px/18px system-ui;text-align:center;letter-spacing:0}
+#badge.on{display:inline-block}h2.fb{display:flex;align-items:center;gap:6px}
+#fb{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+#fb li{display:block;padding:8px 10px;border-radius:10px;background:var(--bg);font-weight:400;text-decoration:none;color:var(--fg)}
+#fb li.done{color:var(--mute)}#fb li.done .c{text-decoration:line-through}#fb .n{font-weight:600;margin-right:4px}
+#fb .s{font-size:11px;color:var(--mute);margin-left:0}#fb .s.new{color:#ff3b30;font-weight:600}#fb .r{display:block;margin-top:4px;font-size:12px;color:var(--mute)}
+#hint{color:var(--mute);font-size:12px;margin:0 0 8px}
 @media (max-width:640px){main{flex-direction:column}aside{width:auto;border-left:0;border-top:1px solid var(--line)}#img{max-width:calc(100vw - 32px);max-height:60vh}#stage{padding:16px}}
 </style></head><body>
 <header id="hd"><span class="dot"></span><b>Drawing preview</b><span id="subj"></span><span id="meta">waiting for a canvas…</span></header>
-<main><div id="stage"><div id="frame"><img id="img" alt="canvas"></div></div>
-<aside><h2>Layers</h2><ol id="layers"></ol><h2>Brush</h2><div id="brush"></div></aside></main>
+<main><div id="stage"><div id="frame"><img id="img" alt="canvas"><div id="ov" title="Click a spot or drag a box to comment"></div>
+<div id="pop"><textarea id="txt" maxlength="500" placeholder="What should change here?"></textarea><div><button id="cancel">Cancel</button><button id="send" class="go">Send</button></div></div></div></div>
+<aside><h2 class="fb">Feedback <span id="badge" title="Comments the agent has not read yet"></span></h2><p id="hint">Click a spot or drag a box on the picture to comment.</p><ul id="fb"></ul>
+<h2 style="margin-top:20px">Layers</h2><ol id="layers"></ol><h2>Brush</h2><div id="brush"></div></aside></main>
 <script>
 const $=(id)=>document.getElementById(id);let shown=-1,busy=false,want=0;
 async function refresh(){if(busy)return;busy=true;try{while(want!==shown){const r=want;
@@ -43,9 +63,36 @@ $('subj').textContent=s.subject?'· '+s.subject:'';$('meta').textContent=s.width
 $('layers').innerHTML=s.layers.map(l=>'<li class="'+(l.active?'on ':'')+(l.visible?'':'off')+'"><span></span><span></span></li>').join('');
 [...$('layers').children].forEach((li,i)=>{li.children[0].textContent=s.layers[i].name;li.children[1].textContent=Math.round(s.layers[i].opacity*100)+'%'});
 $('brush').innerHTML='<span id="sw"></span><span></span>';$('sw').style.background='rgba('+s.color.slice(0,3).join(',')+','+s.color[3]/255+')';
-$('brush').lastChild.textContent=s.brush;shown=s.rev>=want?s.rev:r;}}finally{busy=false}}
+$('brush').lastChild.textContent=s.brush;const nd=s.width+'x'+s.height;if(!dims||dims.k!==nd){dims={w:s.width,h:s.height,k:nd}}drawMarks();shown=s.rev>=want?s.rev:r;}}finally{busy=false}}
+let dims=null,items=[],draft=null,drag=null;
+function scale(){const r=$('img').getBoundingClientRect();return dims&&r.width?r.width/dims.w:1}
+function pos(e){const r=$('img').getBoundingClientRect(),k=scale();return[Math.min(dims.w-1,Math.max(0,Math.floor((e.clientX-r.left)/k))),Math.min(dims.h-1,Math.max(0,Math.floor((e.clientY-r.top)/k)))]}
+function mark(f,n,cls){const d=document.createElement('div'),k=scale();d.className='mk '+cls+(f.width?'':' pt');
+if(f.width){Object.assign(d.style,{left:f.x*k+'px',top:f.y*k+'px',width:f.width*k+'px',height:f.height*k+'px'})}else{Object.assign(d.style,{left:(f.x+.5)*k+'px',top:(f.y+.5)*k+'px'})}
+if(n){const b=document.createElement('b');b.textContent=n;d.appendChild(b)}return d}
+function drawMarks(){const ov=$('ov');ov.replaceChildren();if(!dims)return;
+items.forEach(f=>ov.appendChild(mark(f.box||f.point,f.id,f.resolved?'done':'')));if(draft)ov.appendChild(mark(draft,'','draft'))}
+function render(unread){$('badge').textContent=unread;$('badge').classList.toggle('on',unread>0);document.title=(unread?'('+unread+') ':'')+'Drawing preview';
+$('fb').replaceChildren(...items.slice().reverse().map(f=>{const li=document.createElement('li');li.className=f.resolved?'done':'';
+const n=document.createElement('span');n.className='n';n.textContent='#'+f.id;const c=document.createElement('span');c.className='c';c.textContent=f.comment;
+const s=document.createElement('span');s.className='s'+(f.read?'':' new');s.textContent=f.resolved?' · resolved':f.read?' · seen by agent':' · new';li.append(n,c,s);
+if(f.reply){const r=document.createElement('span');r.className='r';r.textContent='↳ '+f.reply;li.append(r)}return li}));drawMarks()}
+async function loadFeedback(){const d=await (await fetch('feedback')).json();items=d.feedback;render(d.unread)}
+function openPop(){const p=$('pop'),k=scale(),f=draft;p.style.display='block';
+const fw=$('frame').clientWidth,x=Math.min(Math.max(0,(f.x+(f.width||0))*k+8),Math.max(0,fw-248));p.style.left=x+'px';p.style.top=Math.max(0,f.y*k)+'px';$('txt').value='';$('txt').focus()}
+function closePop(){$('pop').style.display='none';draft=null;drawMarks()}
+$('ov').addEventListener('pointerdown',e=>{if(!dims||e.button)return;$('ov').setPointerCapture(e.pointerId);drag=pos(e);draft={x:drag[0],y:drag[1]};drawMarks()});
+$('ov').addEventListener('pointermove',e=>{if(!drag)return;const[x,y]=pos(e),x0=Math.min(x,drag[0]),y0=Math.min(y,drag[1]),w=Math.abs(x-drag[0])+1,h=Math.abs(y-drag[1])+1;
+draft=(w*scale()<6&&h*scale()<6)?{x:drag[0],y:drag[1]}:{x:x0,y:y0,width:w,height:h};drawMarks()});
+$('ov').addEventListener('pointerup',()=>{if(!drag)return;drag=null;openPop()});
+$('cancel').onclick=closePop;
+$('txt').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('send').click()}else if(e.key==='Escape')closePop()});
+$('send').onclick=async()=>{const comment=$('txt').value.trim();if(!comment||!draft)return;$('send').disabled=true;
+try{const r=await fetch('feedback',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...draft,comment})});
+if(!r.ok){alert((await r.json()).error);return}closePop();loadFeedback()}finally{$('send').disabled=false}};
+addEventListener('resize',drawMarks);
 function connect(){const es=new EventSource('events');es.onopen=()=>$('hd').classList.add('live');
-es.addEventListener('rev',(e)=>{want=+e.data;refresh()});es.onerror=()=>$('hd').classList.remove('live');}
+es.addEventListener('rev',(e)=>{want=+e.data;refresh()});es.addEventListener('feedback',()=>loadFeedback());es.onerror=()=>$('hd').classList.remove('live');}
 connect();
 </script></body></html>`;
 
@@ -60,18 +107,35 @@ export function startPreview({ board, log = () => {}, port = 0, host = '127.0.0.
   const state = () => {
     const c = board.canvas;
     return c
-      ? { rev: board.rev, width: c.width, height: c.height, subject: board.subject, layers: c.layerInfo(), brush: board.brushName, color: board.color }
-      : { rev: board.rev };
+      ? { rev: board.rev, width: c.width, height: c.height, subject: board.subject, layers: c.layerInfo(), brush: board.brushName, color: board.color, unread: board.unread() }
+      : { rev: board.rev, unread: 0 };
   };
 
   const server = createServer((req, res) => {
     const path = (req.url || '/').split('?')[0];
+    const json = (code, body) => res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body));
+    if (path === '/feedback' && req.method === 'POST') {
+      res.setHeader('connection', 'close');
+      // JSON only: a cross-site form cannot send application/json without a CORS preflight, which this server never answers.
+      if (!/^application\/json\b/.test(req.headers['content-type'] || '')) { json(415, { error: 'Send JSON' }); return; }
+      let body = '';
+      req.setEncoding('utf8');
+      req.on('data', (d) => { body += d; if (body.length > 8192) { json(413, { error: 'Comment too large' }); req.destroy(); } });
+      req.on('end', () => {
+        if (res.writableEnded) return;
+        try { json(201, board.addFeedback(JSON.parse(body))); }
+        catch (err) { log(`preview feedback rejected: ${err.message}`); json(400, { error: err.message }); }
+      });
+      return;
+    }
     if (req.method !== 'GET') { res.writeHead(405).end(); return; }
     if (path !== '/events') res.setHeader('connection', 'close'); // one-shot fetches: don't hold sockets open
     if (path === '/') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(PAGE);
     } else if (path === '/state') {
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(state()));
+    } else if (path === '/feedback') {
+      json(200, { unread: board.unread(), feedback: board.feedbackList() });
     } else if (path === '/canvas.png') {
       const c = board.canvas;
       if (!c) { res.writeHead(404, { 'content-type': 'text/plain' }).end('No canvas yet'); return; }
@@ -83,7 +147,7 @@ export function startPreview({ board, log = () => {}, port = 0, host = '127.0.0.
       res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store', 'x-rev': String(cache.rev) }).end(cache.png);
     } else if (path === '/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
-      res.write(`retry: 1000\nevent: rev\ndata: ${board.rev}\n\n`);
+      res.write(`retry: 1000\nevent: rev\ndata: ${board.rev}\n\nevent: feedback\ndata: ${board.unread()}\n\n`);
       clients.add(res);
       log(`preview viewer connected (${clients.size} open)`);
       req.on('close', () => { clients.delete(res); log(`preview viewer left (${clients.size} open)`); });
@@ -101,6 +165,7 @@ export function startPreview({ board, log = () => {}, port = 0, host = '127.0.0.
       resolve({
         url,
         notify: () => { for (const res of clients) res.write(`event: rev\ndata: ${board.rev}\n\n`); },
+        notifyFeedback: () => { for (const res of clients) res.write(`event: feedback\ndata: ${board.unread()}\n\n`); },
         close: () => { for (const res of clients) res.end(); server.closeAllConnections?.(); server.close(); },
       });
     });
