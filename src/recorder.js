@@ -6,6 +6,8 @@ import { encodePNG } from './png.js';
 import { encodeGIF } from './gif.js';
 
 const MAX_KEPT = 600;
+/** Longest side of the frames kept in memory: the timelapse GIF never shows more, so a 2K canvas costs what a 512px one does. */
+export const KEEP_SIDE = 512;
 
 export class Recorder {
   /** @param {{ dir?: string, log?: (m: string) => void }} [opts] dir: also write frames/NNNNN.png and calls.jsonl there */
@@ -30,7 +32,9 @@ export class Recorder {
   frame(canvas) {
     const { width, height } = canvas;
     const data = canvas.composite ? canvas.composite() : canvas.data; // what the viewer sees: all visible layers
-    this.frames.push({ z: deflateSync(data, { level: 1 }), width, height }); // flat paint compresses ~100x
+    const k = Math.min(1, KEEP_SIDE / Math.max(width, height));
+    const w = Math.max(1, Math.round(width * k)), h = Math.max(1, Math.round(height * k));
+    this.frames.push({ z: deflateSync(resize(data, width, height, w, h), { level: 1 }), width: w, height: h }); // flat paint compresses ~100x
     if (this.frames.length > MAX_KEPT) this.frames = this.frames.filter((_, i) => i % 2 === 0 || i === this.frames.length - 1);
     if (this.dir) writeFileSync(join(this.dir, 'frames', `${String(++this.seq).padStart(5, '0')}.png`), encodePNG(width, height, data, 1));
   }

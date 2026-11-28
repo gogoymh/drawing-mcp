@@ -4,7 +4,7 @@
 
 **A paint app for AI agents.** Pick a brush, pick a color, paint on real RGBA layers over MCP — and watch it happen live.
 
-Zero dependencies · Node ≥ 18 · Pure JS PNG encoder · MIT
+Zero dependencies · Node ≥ 18 · ffmpeg only for MP4 · Pure JS PNG encoder · MIT
 
 </div>
 
@@ -66,6 +66,17 @@ Nine harder queries, each with several subjects, light or perspective, painted o
 <!-- hard:end -->
 
 Rebuild with `node bench/run.js --agent claude --queries bench/queries-hard.json --size 1024 --parallel 9 --judge claude` then `node bench/examples.js bench/results/<run> --out examples/hard --block hard --cell 384 --cols 3 --width 240 --clips`.
+
+### Reel: 5 seconds, 24 fps, 2K vertical
+
+One `new_animation` of 120 frames at 1440×2560, painted frame by frame through the same tools and saved with `save_video`. Every motion repeats exactly once per loop, so it plays forever without a seam.
+
+<!-- reel:start -->
+<p align="center"><a href="examples/reel/reel.mp4"><img src="examples/reel/preview.gif" width="270" alt="Glowing jellyfish pulsing in the deep sea, a seamless 5-second loop"></a></p>
+<p align="center"><a href="examples/reel/reel.mp4"><b>reel.mp4</b></a> · 1440×2560 · H.264 · 24 fps · 120 frames · 5 s</p>
+
+Rebuild with `node scripts/reel.js` (a quick draft: `node scripts/reel.js --width 360 --out /tmp/reel`).
+<!-- reel:end -->
 
 ## Brushes
 
@@ -152,6 +163,7 @@ Palette names (`red`, `sky`, `skin`, …), `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgba
 | `view_canvas` | See the picture (or one layer) as a PNG, auto-upscaled when small |
 | `save_canvas` | Write the flattened PNG file |
 | `save_frames` / `save_animation` | Write every frame as numbered RGBA PNGs / as one looping APNG at the set fps |
+| `save_video` | Write the animation as an H.264 MP4 for Reels, Shorts and TikTok (`loops`, `scale`, `background`; needs ffmpeg) |
 | `save_timelapse` | Write the whole process, blank canvas to last stroke, as an animated GIF |
 | `get_feedback` | Read the user's preview comments with their coordinates, plus the canvas with each spot outlined |
 | `resolve_feedback` | Mark comments handled, with an optional reply; the page shows a before/after crop and a Reopen button that asks for a reason |
@@ -168,6 +180,7 @@ The first `new_canvas` starts a page on `http://127.0.0.1:<port>/`: the canvas o
 |---|---|
 | `DRAWING_MCP_PREVIEW=0` | Turn the preview off |
 | `DRAWING_MCP_PREVIEW_PORT=4777` | Pin the port (default: a free one) |
+| `DRAWING_MCP_FFMPEG=/path/to/ffmpeg` | ffmpeg for `save_video` (default: `ffmpeg` on PATH) |
 
 ## Benchmark: watch an agent paint
 

@@ -1,7 +1,19 @@
 // Layered RGBA canvas with paint-app brushes, a color palette, shapes, a fill bucket and undo.
+import { deflateSync, inflateSync } from 'node:zlib';
 
 export const MAX_SIDE = 4096;
 const UNDO_LIMIT = 10;
+/** Pixel bytes undo may hold on its own; big canvases keep fewer steps (at least one). */
+const UNDO_BYTES = 96 * 1024 * 1024;
+/** Deflated copy of each raw layer buffer already packed, so a buffer shared by many frames is compressed once. */
+const packedOf = new WeakMap();
+
+/** Pixels of a layer, inflating a packed one (a fresh buffer each call). */
+export function layerPixels(l) {
+  if (l.data) return l.data;
+  const b = inflateSync(l.z);
+  return new Uint8ClampedArray(b.buffer, b.byteOffset, b.length);
+}
 
 /**
  * Brushes as a paint app offers them. size = diameter in px, opacity 0..1, hardness 0..1 (edge softness).
@@ -78,9 +90,16 @@ const clamp01 = (v) => Math.max(0, Math.min(1, Number.isFinite(+v) ? +v : 1));
 
 /** Source-over composite src onto dst in place, with an extra layer opacity. */
 function over(dst, src, opacity = 1) {
-  for (let i = 0; i < dst.length; i += 4) {
-    const sa = (src[i + 3] / 255) * opacity;
+  const k = opacity / 255;
+  for (let i = 0, n = dst.length; i < n; i += 4) {
+    const s = src[i + 3];
+    if (s === 0) continue;
+    const sa = s * k;
     if (sa <= 0) continue;
+    if (sa >= 1 || dst[i + 3] === 0) { // most pixels: opaque paint or nothing below, so no mixing
+      dst[i] = src[i]; dst[i + 1] = src[i + 1]; dst[i + 2] = src[i + 2]; dst[i + 3] = sa * 255;
+      continue;
+    }
     const da = dst[i + 3] / 255, oa = sa + da * (1 - sa);
     for (let k = 0; k < 3; k++) dst[i + k] = (src[i + k] * sa + dst[i + k] * da * (1 - sa)) / oa;
     dst[i + 3] = oa * 255;
@@ -131,6 +150,58 @@ export class Canvas {
     this.history.push({ layers: this.layers.slice(), active: this.active });
     if (this.history.length > UNDO_LIMIT) this.history.shift();
     if (draw) this.layers[layer] = { ...this.layers[layer], data: this.layers[layer].data.slice() };
+    while (this.history.length > 1 && this.undoBytes() > UNDO_BYTES) this.history.shift();
+  }
+
+  /** Bytes of raw pixels only the undo history keeps alive. */
+  undoBytes() {
+    const live = new Set(this.layers.map((l) => l.data)), seen = new Set();
+    let n = 0;
+    for (const h of this.history) for (const l of h.layers) if (l.data && !live.has(l.data) && !seen.has(l.data)) { seen.add(l.data); n += l.data.byteLength; }
+    return n;
+  }
+
+  /**
+   * Compress every layer and undo step (an animation frame that is not selected). Layer objects are replaced, not changed,
+   * so forks that share them keep their pixels. Returns the packed byte count.
+   */
+  pack() {
+    if (this.packed) return 0;
+    const done = new Map();
+    const p = (l) => {
+      if (!l.data) return l;
+      if (!done.has(l)) {
+        let z = packedOf.get(l.data);
+        if (!z) { z = deflateSync(l.data, { level: 1 }); packedOf.set(l.data, z); }
+        const { data, ...rest } = l;
+        done.set(l, { ...rest, z });
+      }
+      return done.get(l);
+    };
+    this.layers = this.layers.map(p);
+    this.history = this.history.map((h) => ({ ...h, layers: h.layers.map(p) }));
+    this.packed = true;
+    let n = 0;
+    for (const l of done.values()) n += l.z.length;
+    return n;
+  }
+
+  /** Inflate what pack compressed, so the canvas can be drawn on again. */
+  unpack() {
+    if (!this.packed) return;
+    const done = new Map(), raw = new Map();
+    const u = (l) => {
+      if (l.data) return l;
+      if (!done.has(l)) {
+        if (!raw.has(l.z)) raw.set(l.z, layerPixels(l));
+        const { z, ...rest } = l;
+        done.set(l, { ...rest, data: raw.get(l.z) });
+      }
+      return done.get(l);
+    };
+    this.layers = this.layers.map(u);
+    this.history = this.history.map((h) => ({ ...h, layers: h.layers.map(u) }));
+    this.packed = false;
   }
 
   /** Run fn with layer i active (one undo step), then give the previous layer back. */
@@ -223,9 +294,11 @@ export class Canvas {
   /** The picture as seen: visible layers composited bottom to top. Returns the layer's own buffer when only one shows. */
   composite() {
     const shown = this.layers.filter((l) => l.visible && l.opacity > 0);
-    if (shown.length === 1 && shown[0].opacity === 1) return shown[0].data;
-    const out = new Uint8ClampedArray(this.width * this.height * 4);
-    for (const l of shown) over(out, l.data, l.opacity);
+    if (shown.length === 1 && shown[0].opacity === 1) return layerPixels(shown[0]);
+    // An opaque bottom layer is copied in one go; layers above are mostly transparent and skip fast.
+    const first = shown[0]?.opacity === 1 ? shown.shift() : null;
+    const out = first ? (first.data ? first.data.slice() : layerPixels(first)) : new Uint8ClampedArray(this.width * this.height * 4);
+    for (const l of shown) over(out, layerPixels(l), l.opacity);
     return out;
   }
 
