@@ -16,7 +16,8 @@ Zero dependencies · Node ≥ 18 · Pure JS PNG encoder · MIT
 2. **You watch.** `new_canvas` returns a local preview link. Open it and the picture updates as each stroke lands.
 3. **The agent paints in layers.** Background, shapes, details, highlights — each on its own layer, so a bad detail is erased, hidden, or deleted without touching the rest.
 4. **The agent looks.** `view_canvas` returns a PNG so it can check its work and fix it with `undo`.
-5. **Done.** `save_canvas` writes the flattened PNG.
+5. **You point.** Click a spot or drag a box on the preview and type what's wrong. The agent reads it with `get_feedback`, fixes it, and closes it with `resolve_feedback`.
+6. **Done.** `save_canvas` writes the flattened PNG.
 
 ## Quick start
 
@@ -75,10 +76,14 @@ Palette names (`red`, `sky`, `skin`, …), `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgba
 | `view_canvas` | See the picture (or one layer) as a PNG, auto-upscaled when small |
 | `save_canvas` | Write the flattened PNG file |
 | `save_timelapse` | Write the whole process, blank canvas to last stroke, as an animated GIF |
+| `get_feedback` | Read the user's preview comments with their coordinates, plus the canvas with each spot outlined |
+| `resolve_feedback` | Mark comments handled, with an optional reply shown on the page |
 
 ## Live preview
 
 The first `new_canvas` starts a page on `http://127.0.0.1:<port>/`: the canvas on a checkerboard, the layer stack, and the current brush, pushed over Server-Sent Events with every change. Light and dark mode follow the system.
+
+**Feedback.** Click a spot or drag a box on the picture, type a comment, press Enter. A red badge counts comments the agent hasn't read; each shows as *new*, *seen by agent*, or *resolved* with the agent's reply. While comments are unread, every tool reply nudges the agent to call `get_feedback`.
 
 | Env | Effect |
 |---|---|
