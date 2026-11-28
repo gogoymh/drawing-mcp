@@ -15,10 +15,11 @@ test('red pen paints opaque red along the path', async () => {
   } finally { c.close(); }
 });
 
-test('marker is translucent and the eraser clears to transparent', async () => {
+test('marker is translucent and the eraser clears an upper layer to transparent', async () => {
   const c = await connect();
   try {
     await c.call('new_canvas', { width: 40, height: 40, subject: 'x', background: 'white' });
+    await c.call('add_layer', { name: 'ink' });
     await c.call('select_brush', { brush: 'marker' });
     await c.call('select_color', { color: '#0000ff' });
     // Self-overlapping stroke: a marker must not darken where it crosses itself.
@@ -28,25 +29,36 @@ test('marker is translucent and the eraser clears to transparent', async () => {
     assert.ok(b === 255 && r > 100 && r < 160 && g === r, `marker should be a 50% blue tint, got ${[r, g, b, a]}`);
     await c.call('select_brush', { brush: 'eraser', size: 10 });
     await c.call('stroke', { points: [[20, 20]] });
-    assert.deepEqual(await c.pixel(20, 20), [0, 0, 0, 0]);
-    assert.deepEqual(await c.pixel(2, 2), [255, 255, 255, 255]);
+    assert.deepEqual(await c.pixel(20, 20, 'ink'), [0, 0, 0, 0]);
+    assert.deepEqual(await c.pixel(20, 20), [255, 255, 255, 255]);
   } finally { c.close(); }
 });
 
-test('every brush type paints and the types look different', () => {
-  const sigs = new Set();
+const STRIPE = [[230, 40, 40, 255], [40, 160, 230, 255], [250, 210, 40, 255]];
+
+/** 90x60 canvas striped in three colors on one layer, so painting, erasing and mixing brushes all leave a mark. */
+function striped() {
+  const cv = new Canvas(90, 60);
+  for (let y = 0; y < 60; y++) for (let x = 0; x < 90; x++) cv.data.set(STRIPE[Math.floor(x / 6) % 3], (y * 90 + x) * 4);
+  return cv;
+}
+
+test('25 brushes, and the same stroke leaves a different mark with each one', () => {
+  assert.equal(Object.keys(BRUSHES).length, 25, `brushes: ${Object.keys(BRUSHES).join(', ')}`);
+  const sigs = new Map();
   for (const [name, brush] of Object.entries(BRUSHES)) {
-    const cv = new Canvas(60, 60, name === 'eraser' ? 'white' : 'transparent');
-    cv.stroke([[10, 15], [50, 45]], brush, parseColor('black'));
-    let touched = 0, sum = 0;
-    for (let i = 3; i < cv.data.length; i += 4) {
-      const changed = name === 'eraser' ? cv.data[i] < 255 : cv.data[i] > 0;
-      if (changed) { touched++; sum += cv.data[i]; }
+    const cv = striped(), orig = cv.data.slice();
+    cv.stroke([[12, 15], [45, 40], [78, 22]], brush, [20, 20, 20, 255]);
+    let touched = 0, diff = 0;
+    for (let i = 0; i < orig.length; i += 4) {
+      const dd = Math.abs(cv.data[i] - orig[i]) + Math.abs(cv.data[i + 1] - orig[i + 1]) + Math.abs(cv.data[i + 2] - orig[i + 2]) + Math.abs(cv.data[i + 3] - orig[i + 3]);
+      if (dd) { touched++; diff += dd; }
     }
-    assert.ok(touched > 20, `${name} painted only ${touched} px`);
-    sigs.add(`${touched}:${sum}`);
+    assert.ok(touched > 20, `${name} changed only ${touched} px`);
+    const sig = `${touched}:${diff}`;
+    assert.ok(!sigs.has(sig), `${name} leaves the same mark as ${sigs.get(sig)}`);
+    sigs.set(sig, name);
   }
-  assert.equal(sigs.size, Object.keys(BRUSHES).length, 'each brush should leave a distinct mark');
 });
 
 test('calligraphy nib is thick in one direction and thin in the other', () => {

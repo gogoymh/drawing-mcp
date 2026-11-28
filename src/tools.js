@@ -1,13 +1,23 @@
 // MCP tool definitions and handlers for the drawing board.
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { Canvas, BRUSHES, PALETTE, MAX_SIDE, parseColor } from './canvas.js';
+import { Canvas, BRUSHES, BRUSH_GROUPS, PALETTE, MAX_SIDE, parseColor } from './canvas.js';
 import { encodePNG } from './png.js';
 import { Recorder } from './recorder.js';
 
 const point = { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '[x, y] in pixels, origin top-left' };
 const points = { type: 'array', items: point };
 const layerRef = { type: ['string', 'integer'], description: 'Layer name or index (0 = bottom)' };
+const ERASERS = Object.keys(BRUSHES).filter((k) => BRUSHES[k].erase);
+const shapeProps = {
+  x: { type: 'number', description: 'rectangle: left' }, y: { type: 'number', description: 'rectangle: top' },
+  width: { type: 'number' }, height: { type: 'number' },
+  cx: { type: 'number', description: 'ellipse: center x' }, cy: { type: 'number', description: 'ellipse: center y' },
+  rx: { type: 'number' }, ry: { type: 'number' },
+};
+/** "Lines: pencil (...) pen (...). Paint: ..." for the select_brush description. */
+const brushMenu = () => Object.entries(BRUSH_GROUPS).map(([g, title]) =>
+  `${title}: ${Object.entries(BRUSHES).filter(([, b]) => b.group === g).map(([k, b]) => `${k} (${b.description})`).join(' ')}`).join('\n');
 
 export const TOOLS = [
   {
@@ -30,7 +40,7 @@ export const TOOLS = [
   },
   {
     name: 'select_brush',
-    description: `Pick a brush from the paint app: ${Object.entries(BRUSHES).map(([k, b]) => `${k} (${b.description})`).join(' ')} Optional size (diameter px), opacity (0-1), hardness (0-1) and angle override its defaults.`,
+    description: `Pick a brush from the paint app.\n${brushMenu()}\nOptional size (diameter px), opacity (0-1), hardness (0-1), angle and taper override its defaults. To erase without switching brushes, use the erase tool.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -39,6 +49,7 @@ export const TOOLS = [
         opacity: { type: 'number', minimum: 0, maximum: 1 },
         hardness: { type: 'number', minimum: 0, maximum: 1 },
         angle: { type: 'number', description: 'Nib angle in degrees for flat tips (calligraphy, highlighter)' },
+        taper: { type: 'number', minimum: 0, maximum: 1, description: 'Thin both ends of each stroke (0 = none, 1 = long points)' },
       },
       required: ['brush'],
     },
@@ -65,15 +76,12 @@ export const TOOLS = [
   },
   {
     name: 'draw_shape',
-    description: 'Draw a rectangle, ellipse or polygon with the selected color. fill=true paints the inside; outline=true traces the edge with the selected brush.',
+    description: 'Draw a rectangle, ellipse or polygon with the selected color. fill=true paints the inside; outline=true traces the edge with the selected brush. With an eraser brush selected it erases the shape instead.',
     inputSchema: {
       type: 'object',
       properties: {
         shape: { type: 'string', enum: ['rectangle', 'ellipse', 'polygon'] },
-        x: { type: 'number', description: 'rectangle: left' }, y: { type: 'number', description: 'rectangle: top' },
-        width: { type: 'number' }, height: { type: 'number' },
-        cx: { type: 'number', description: 'ellipse: center x' }, cy: { type: 'number', description: 'ellipse: center y' },
-        rx: { type: 'number' }, ry: { type: 'number' },
+        ...shapeProps,
         points: { ...points, description: 'polygon vertices' },
         fill: { type: 'boolean', default: true },
         outline: { type: 'boolean', default: false },
@@ -88,6 +96,26 @@ export const TOOLS = [
       type: 'object',
       properties: { x: { type: 'number' }, y: { type: 'number' }, tolerance: { type: 'number', minimum: 0, maximum: 255, default: 0 } },
       required: ['x', 'y'],
+    },
+  },
+  {
+    name: 'erase',
+    description: 'Erase in one call, keeping your selected brush and color: along a path (points or strokes), inside a shape (shape with its rectangle/ellipse/polygon fields), or a whole layer (all=true). Erased pixels become transparent and show the layers below; on the background layer of a canvas made with a background color they go back to that color. Erases the active layer unless layer is given.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        points: { ...points, description: 'Path to erase along' },
+        strokes: { type: 'array', items: points, description: 'Several paths' },
+        shape: { type: 'string', enum: ['rectangle', 'ellipse', 'polygon'], description: 'Erase everything inside this shape' },
+        ...shapeProps,
+        polygon: { ...points, description: 'polygon vertices (shape=polygon)' },
+        all: { type: 'boolean', default: false, description: 'Erase the whole layer' },
+        eraser: { type: 'string', enum: ERASERS, default: 'eraser', description: ERASERS.map((k) => `${k}: ${BRUSHES[k].description}`).join(' ') },
+        size: { type: 'number', minimum: 1, maximum: 512 },
+        opacity: { type: 'number', minimum: 0, maximum: 1, description: 'How much to remove (1 = all)' },
+        hardness: { type: 'number', minimum: 0, maximum: 1 },
+        layer: layerRef,
+      },
     },
   },
   {
@@ -170,7 +198,7 @@ const MAX_FEEDBACK = 200;
 const MARKS = [[255, 59, 48], [0, 122, 255], [255, 149, 0], [175, 82, 222], [52, 199, 89]];
 
 /** Tools that change the picture: the live preview refreshes after each. */
-const MUTATING = new Set(['new_canvas', 'stroke', 'draw_shape', 'fill', 'undo', 'add_layer', 'select_layer', 'set_layer', 'merge_layers', 'delete_layer', 'select_brush', 'select_color']);
+const MUTATING = new Set(['new_canvas', 'stroke', 'draw_shape', 'fill', 'erase', 'undo', 'add_layer', 'select_layer', 'set_layer', 'merge_layers', 'delete_layer', 'select_brush', 'select_color']);
 /** Tools that can change how the picture looks: the recorder captures a frame after each (stroke records per stroke itself). */
 const DRAWS = new Set(['new_canvas', 'draw_shape', 'fill', 'undo', 'set_layer', 'merge_layers', 'delete_layer']);
 
@@ -227,11 +255,9 @@ export class DrawingBoard {
     this.color = [...PALETTE.black];
   }
 
-  selectBrush({ brush, size, opacity, hardness, angle }) {
-    const base = BRUSHES[brush];
-    if (!base) throw new Error(`Unknown brush "${brush}". Choose one of: ${Object.keys(BRUSHES).join(', ')}`);
+  selectBrush({ brush, size, opacity, hardness, angle, taper }) {
+    this.brush = makeBrush(brush, { size, opacity, hardness, angle, taper });
     this.brushName = brush;
-    this.brush = { ...base, ...(size != null && { size: +size }), ...(opacity != null && { opacity: +opacity }), ...(hardness != null && { hardness: +hardness }), ...(angle != null && { angle: +angle }) };
     return this.brush;
   }
 
@@ -386,7 +412,7 @@ export class DrawingBoard {
       case 'new_canvas': return this.newCanvas(a);
       case 'get_palette':
         return text(JSON.stringify({
-          brushes: Object.fromEntries(Object.entries(BRUSHES).map(([k, b]) => [k, { size: b.size, opacity: b.opacity, hardness: b.hardness, ...(b.tip && { tip: b.tip }), description: b.description }])),
+          brushes: Object.fromEntries(Object.entries(BRUSHES).map(([k, b]) => [k, { group: b.group, size: b.size, opacity: b.opacity, hardness: b.hardness, ...(b.tip && { tip: b.tip }), description: b.description }])),
           colors: PALETTE,
           current: { canvas: this.canvas && { width: this.canvas.width, height: this.canvas.height }, subject: this.subject, brush: this.brushName, ...this.brush, color: this.color,
             layers: this.canvas?.layerInfo() ?? [], preview: this.previewUrl },
@@ -405,9 +431,10 @@ export class DrawingBoard {
       case 'fill': {
         const c = this.requireCanvas();
         c.snapshot();
-        const n = c.floodFill(a.x, a.y, this.brush.erase ? [0, 0, 0, 0] : this.color, a.tolerance ?? 0);
+        const n = c.floodFill(a.x, a.y, this.brush.erase ? c.eraseColor() : this.color, a.tolerance ?? 0);
         return text(`Filled ${n} pixel(s).`);
       }
+      case 'erase': return this.erase(a);
       case 'get_pixel': {
         const c = this.requireCanvas();
         return text(JSON.stringify(c.getPixel(a.x, a.y, a.layer == null ? c.composite() : c.layers[c.layerIndex(a.layer)].data)));
@@ -504,28 +531,68 @@ export class DrawingBoard {
 
   drawShape(a) {
     const c = this.requireCanvas();
-    const fill = a.fill ?? true, outline = a.outline ?? false;
-    let poly;
+    const fill = a.fill ?? true, outline = a.outline ?? false, erase = !!this.brush.erase;
+    const g = shapeGeometry(a.shape, a, a.points);
     c.snapshot();
-    if (a.shape === 'rectangle') {
-      const { x, y, width: w, height: h } = a;
-      if ([x, y, w, h].some((v) => !Number.isFinite(+v))) throw new Error('rectangle needs x, y, width, height');
-      poly = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
-    } else if (a.shape === 'polygon') {
-      poly = a.points;
-    } else if (a.shape === 'ellipse') {
-      const { cx, cy, rx, ry } = a;
-      if ([cx, cy, rx, ry].some((v) => !Number.isFinite(+v))) throw new Error('ellipse needs cx, cy, rx, ry');
-      if (fill) c.fillEllipse(cx, cy, rx, ry, this.color, this.brush.opacity);
-      if (outline) {
-        const n = Math.max(24, Math.ceil(Math.PI * (rx + ry) / 2));
-        c.stroke(Array.from({ length: n + 1 }, (_, i) => [cx + rx * Math.cos((i / n) * 2 * Math.PI), cy + ry * Math.sin((i / n) * 2 * Math.PI)]), this.brush, this.color);
-      }
-      return text(`Drew ellipse.`);
-    } else throw new Error('shape must be rectangle, ellipse or polygon');
-    if (!Array.isArray(poly) || poly.length < 3) throw new Error('polygon needs at least 3 points');
-    if (fill) c.fillPolygon(poly, this.color, this.brush.opacity);
-    if (outline) c.stroke([...poly, poly[0]], this.brush, this.color);
-    return text(`Drew ${a.shape}.`);
+    if (fill) fillShape(c, g, this.color, this.brush.opacity, erase);
+    if (outline) c.stroke(g.outline, this.brush, this.color);
+    return text(`${erase ? 'Erased' : 'Drew'} ${a.shape}.`);
   }
+
+  /** The erase tool: a path, a shape or a whole layer, with an eraser that does not replace the selected brush. */
+  erase(a) {
+    const c = this.requireCanvas();
+    const name = a.eraser ?? 'eraser';
+    if (!BRUSHES[name]?.erase) throw new Error(`Unknown eraser "${name}". Choose one of: ${ERASERS.join(', ')}`);
+    const brush = makeBrush(name, a);
+    const list = a.strokes || (a.points ? [a.points] : null);
+    if (!list?.length && !a.shape && !a.all) throw new Error('Pass points or strokes (a path to erase along), shape (an area) or all=true (the whole layer)');
+    const g = a.shape ? shapeGeometry(a.shape, a, a.polygon) : null;
+    const li = c.layerIndex(a.layer), before = c.layers[li].data;
+    c.onLayer(li, () => {
+      if (a.all) { c.clearLayer(); this.recorder.frame(c); }
+      if (g) { fillShape(c, g, [0, 0, 0, 0], brush.opacity, true); this.recorder.frame(c); }
+      if (list) for (const s of list) { c.stroke(s, brush, [0, 0, 0, 255]); this.recorder.frame(c); }
+    });
+    const after = c.layers[li].data;
+    let n = 0;
+    for (let i = 0; i < after.length; i += 4) if (after[i] !== before[i] || after[i + 1] !== before[i + 1] || after[i + 2] !== before[i + 2] || after[i + 3] !== before[i + 3]) n++;
+    const layer = c.layers[li], what = a.all ? 'the whole layer' : [g && a.shape, list && `${list.length} path(s)`].filter(Boolean).join(' and ');
+    this.log(`erase ${what} on layer ${li} with ${name}: ${n} px changed`);
+    const back = layer.paper ? `the background color rgba(${layer.paper.join(', ')})` : 'transparent';
+    if (!n) {
+      return text(`Nothing changed on layer "${layer.name}": that spot is already ${back}. If the paint is on another layer, pass layer. Layers (top first):\n${this.layersText()}`);
+    }
+    return text(`Erased ${n} pixel(s) of ${what} on layer "${layer.name}" with ${name}; they are now ${back}. Still selected: ${this.brushName} and rgba(${this.color.join(', ')}).`);
+  }
+}
+
+/** A brush from the table with the caller's overrides. */
+function makeBrush(name, { size, opacity, hardness, angle, taper } = {}) {
+  const base = BRUSHES[name];
+  if (!base) throw new Error(`Unknown brush "${name}". Choose one of: ${Object.keys(BRUSHES).join(', ')}`);
+  return { ...base, ...(size != null && { size: +size }), ...(opacity != null && { opacity: +opacity }), ...(hardness != null && { hardness: +hardness }),
+    ...(angle != null && { angle: +angle }), ...(taper != null && { taper: +taper }) };
+}
+
+/** Rectangle, ellipse or polygon from tool arguments: what to fill and the closed path that traces its edge. */
+function shapeGeometry(shape, a, poly) {
+  if (shape === 'ellipse') {
+    const { cx, cy, rx, ry } = a;
+    if ([cx, cy, rx, ry].some((v) => !Number.isFinite(+v))) throw new Error('ellipse needs cx, cy, rx, ry');
+    const n = Math.max(24, Math.ceil(Math.PI * (rx + ry) / 2));
+    return { ellipse: [+cx, +cy, +rx, +ry], outline: Array.from({ length: n + 1 }, (_, i) => [cx + rx * Math.cos((i / n) * 2 * Math.PI), cy + ry * Math.sin((i / n) * 2 * Math.PI)]) };
+  }
+  if (shape === 'rectangle') {
+    const { x, y, width: w, height: h } = a;
+    if ([x, y, w, h].some((v) => !Number.isFinite(+v))) throw new Error('rectangle needs x, y, width, height');
+    poly = [[+x, +y], [+x + +w, +y], [+x + +w, +y + +h], [+x, +y + +h]];
+  } else if (shape !== 'polygon') throw new Error('shape must be rectangle, ellipse or polygon');
+  if (!Array.isArray(poly) || poly.length < 3) throw new Error('polygon needs at least 3 points');
+  return { polygon: poly, outline: [...poly, poly[0]] };
+}
+
+function fillShape(c, g, color, opacity, erase) {
+  if (g.ellipse) c.fillEllipse(...g.ellipse, color, opacity, erase);
+  else c.fillPolygon(g.polygon, color, opacity, erase);
 }
