@@ -6,7 +6,7 @@ export function decodeGIF(buf) {
   if (buf[10] & 0x80) { const size = 3 << ((buf[10] & 7) + 1); palette = buf.subarray(pos, pos + size); pos += size; }
   const screen = new Uint8Array(width * height * 3).fill(0);
   const frames = [];
-  let delay = 0;
+  let delay = 0, transparent = -1;
   const blocks = () => { const out = []; while (buf[pos]) { out.push(buf.subarray(pos + 1, pos + 1 + buf[pos])); pos += buf[pos] + 1; } pos++; return Buffer.concat(out); };
   while (pos < buf.length) {
     const b = buf[pos++];
@@ -14,7 +14,7 @@ export function decodeGIF(buf) {
     if (b === 0x21) {
       const label = buf[pos++];
       const data = blocks();
-      if (label === 0xf9) delay = data.readUInt16LE(1) * 10;
+      if (label === 0xf9) { delay = data.readUInt16LE(1) * 10; transparent = data[0] & 1 ? data[3] : -1; }
       if (label === 0xff && data.toString('ascii', 0, 11) === 'NETSCAPE2.0') loop = data.readUInt16LE(12);
       continue;
     }
@@ -27,9 +27,11 @@ export function decodeGIF(buf) {
     const idx = lzwDecode(blocks(), min, w * h);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const c = idx[y * w + x], o = ((y0 + y) * width + x0 + x) * 3;
+      if (c === transparent) continue;
       screen[o] = pal[c * 3]; screen[o + 1] = pal[c * 3 + 1]; screen[o + 2] = pal[c * 3 + 2];
     }
-    frames.push({ rgb: screen.slice(), delay });
+    frames.push({ rgb: screen.slice(), delay, transparent });
+    transparent = -1;
   }
   return { width, height, loop, frames };
 }

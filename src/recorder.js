@@ -94,3 +94,34 @@ export function timelapseGIF(width, height, frames, { maxFrames = 150, duration 
   const delay = picked.map((_, i) => (i === picked.length - 1 ? hold : step));
   return encodeGIF(W, H, picked.map((get) => () => resize(get(), width, height, W, H)), { delay });
 }
+
+/**
+ * Tile several timelapses into one GIF grid that plays in sync: every tile starts blank and finishes on the same frame.
+ * @param {Array<{ width: number, height: number, frames: Array<() => ArrayLike<number>> }>} clips RGBA getters per tile, oldest first
+ * @param {{ cols?: number, cell?: number, gap?: number, steps?: number, duration?: number, hold?: number, background?: number[] }} [opts]
+ *   cell: tile side in px; gap: border between and around tiles; steps: frames in the shared timeline
+ */
+export function tiledTimelapseGIF(clips, { cols = 3, cell = 256, gap = 6, steps = 60, duration = 7000, hold = 2500, background = [255, 255, 255, 255] } = {}) {
+  if (!clips.length) throw new Error('tiledTimelapseGIF needs at least one clip');
+  const rows = Math.ceil(clips.length / cols);
+  const W = cols * cell + (cols + 1) * gap, H = rows * cell + (rows + 1) * gap;
+  const T = Math.max(2, Math.min(steps, Math.max(...clips.map((c) => c.frames.length))));
+  const cache = clips.map(() => ({ i: -1, px: null }));
+  const tile = (ci, t) => { // frame of clip ci at timeline step t, resized to the cell (memoized: neighbours often share a frame)
+    const c = clips[ci], i = Math.round((t * (c.frames.length - 1)) / (T - 1)), m = cache[ci];
+    if (m.i !== i) { m.i = i; m.px = resize(c.frames[i](), c.width, c.height, cell, cell); }
+    return m.px;
+  };
+  const frame = (t) => {
+    const out = new Uint8ClampedArray(W * H * 4);
+    for (let p = 0; p < W * H; p++) out.set(background, p * 4);
+    clips.forEach((_, ci) => {
+      const px = tile(ci, t), ox = gap + (ci % cols) * (cell + gap), oy = gap + Math.floor(ci / cols) * (cell + gap);
+      for (let y = 0; y < cell; y++) out.set(px.subarray(y * cell * 4, (y + 1) * cell * 4), ((oy + y) * W + ox) * 4);
+    });
+    return out;
+  };
+  const step = Math.max(40, Math.round(duration / T));
+  const delay = Array.from({ length: T }, (_, t) => (t === T - 1 ? hold : step));
+  return encodeGIF(W, H, Array.from({ length: T }, (_, t) => () => frame(t)), { delay });
+}
