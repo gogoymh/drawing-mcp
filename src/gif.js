@@ -102,7 +102,9 @@ export function encodeGIF(width, height, frames, { delay = 100, loop = 0, backgr
   }
   const last = get(frames[frames.length - 1]);
   for (let p = 0; p < n; p++) hist[key15(last, p * 4, background)] += 4; // the finished picture matters most
-  const palette = medianCut(hist, 256);
+  const palette = medianCut(hist, 255);
+  const clear = palette.length; // reserved transparent index: pixels unchanged since the previous frame compress to runs of it
+  palette.push([0, 0, 0]);
   const lookup = new Int16Array(32768).fill(-1);
   const nearest = (k) => {
     if (lookup[k] >= 0) return lookup[k];
@@ -141,11 +143,14 @@ export function encodeGIF(width, height, frames, { delay = 100, loop = 0, backgr
     const ms = Array.isArray(delay) ? delay[fi] ?? delay[delay.length - 1] : delay;
     if (prev && x1 < 0) { pendingCs += ms / 10; return; } // nothing changed: hold the previous frame longer
     flushDelay();
-    const gce = Buffer.from([0x21, 0xf9, 4, 0x04, 0, 0, 0, 0]); // disposal 1: keep previous pixels
+    const gce = Buffer.from([0x21, 0xf9, 4, prev ? 0x05 : 0x04, 0, 0, clear, 0]); // disposal 1: keep previous pixels; then transparent = unchanged
     pendingGce = gce; pendingCs = ms / 10;
     const w = x1 - x0 + 1, h = y1 - y0 + 1;
     const sub = new Uint8Array(w * h);
-    for (let y = 0; y < h; y++) sub.set(cur.subarray((y0 + y) * width + x0, (y0 + y) * width + x0 + w), y * w);
+    for (let y = 0; y < h; y++) {
+      const o = (y0 + y) * width + x0;
+      for (let x = 0; x < w; x++) sub[y * w + x] = prev && cur[o + x] === prev[o + x] ? clear : cur[o + x];
+    }
     const desc = Buffer.alloc(10);
     desc[0] = 0x2c;
     desc.writeUInt16LE(x0, 1); desc.writeUInt16LE(y0, 3); desc.writeUInt16LE(w, 5); desc.writeUInt16LE(h, 7);

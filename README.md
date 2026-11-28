@@ -35,9 +35,11 @@ Then just ask: *"Draw me a cat."* The `draw` prompt walks the agent through it.
 
 ## Examples
 
-Ten queries, each painted by Claude through these tools on a 256×256 canvas. Score is the vision judge's 1-10.
+Ten queries, each painted by Claude through these tools on a 256×256 canvas. The GIF replays the top nine stroke by stroke, in sync. Score is the vision judge's 1-10.
 
 <!-- examples:start -->
+<p align="center"><img src="examples/timelapse.gif" alt="Timelapse of 9 drawings, each painted stroke by stroke by an agent"></p>
+
 | | |
 |:---:|:---:|
 | <img src="examples/01-a-red-apple-on-a-wooden-table.png" width="256" alt="a red apple on a wooden table"><br>*"a red apple on a wooden table"*<br>9/10 | <img src="examples/02-a-cat-sitting-on-a-windowsill.png" width="256" alt="a cat sitting on a windowsill"><br>*"a cat sitting on a windowsill"*<br>9/10 |
@@ -47,7 +49,7 @@ Ten queries, each painted by Claude through these tools on a 256×256 canvas. Sc
 | <img src="examples/09-a-lighthouse-on-a-rocky-cliff.png" width="256" alt="a lighthouse on a rocky cliff"><br>*"a lighthouse on a rocky cliff"*<br>8/10 | <img src="examples/10-a-goldfish-in-a-round-bowl.png" width="256" alt="a goldfish in a round bowl"><br>*"a goldfish in a round bowl"*<br>9/10 |
 <!-- examples:end -->
 
-Rebuild with `node bench/run.js --agent claude --judge claude` then `node bench/examples.js bench/results/<run>`.
+Rebuild with `node bench/run.js --agent claude --judge claude` then `node bench/examples.js bench/results/<run>` (PNGs, the tiled GIF and this table).
 
 ## Brushes
 

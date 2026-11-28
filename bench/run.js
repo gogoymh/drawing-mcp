@@ -66,6 +66,16 @@ function runAgent({ cmd, args }, { cwd, timeoutSec }) {
   });
 }
 
+/** Recorded frame file names of the final canvas, oldest first (a second new_canvas starts a new picture). */
+export function finalCanvasFrames(framesDir, files = existsSync(framesDir) ? readdirSync(framesDir).filter((f) => f.endsWith('.png')).sort() : []) {
+  if (!files.length) return [];
+  const size = (f) => { const b = readFileSync(join(framesDir, f)); return `${b.readUInt32BE(16)}x${b.readUInt32BE(20)}`; }; // PNG IHDR
+  const want = size(files[files.length - 1]);
+  let first = files.length - 1;
+  while (first > 0 && size(files[first - 1]) === want) first--;
+  return files.slice(first);
+}
+
 /** Read what the server recorded and build timelapse.gif, final.png and stats. */
 export function buildResult(dir) {
   const framesDir = join(dir, 'frames');
@@ -79,10 +89,7 @@ export function buildResult(dir) {
 
   const read = (f) => decodePNG(readFileSync(join(framesDir, f)));
   const last = read(files[files.length - 1]);
-  // Only the frames of the final canvas (a second new_canvas starts a new picture).
-  let first = files.length - 1;
-  while (first > 0) { const p = read(files[first - 1]); if (p.width !== last.width || p.height !== last.height) break; first--; }
-  const used = files.slice(first);
+  const used = finalCanvasFrames(framesDir, files);
   const gif = timelapseGIF(last.width, last.height, used.map((f) => () => read(f).data));
   writeFileSync(join(dir, 'timelapse.gif'), gif);
   writeFileSync(join(dir, 'final.png'), readFileSync(join(framesDir, files[files.length - 1])));
