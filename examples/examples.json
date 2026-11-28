@@ -1,0 +1,116 @@
+{
+  "size": 256,
+  "startedAt": "2026-11-28T07:35:03.513Z",
+  "examples": [
+    {
+      "query": "a red apple on a wooden table",
+      "image": "01-a-red-apple-on-a-wooden-table.png",
+      "agent": "claude",
+      "score": 9,
+      "reason": "A clearly recognizable glossy red apple with a stem and leaf sits on a wood-grain table with a shadow, and the colors and composition suit the prompt, though the rendering is a bit simple.",
+      "seconds": 41.3,
+      "toolCalls": 43,
+      "steps": 26,
+      "colors": 254
+    },
+    {
+      "query": "a cat sitting on a windowsill",
+      "image": "02-a-cat-sitting-on-a-windowsill.png",
+      "agent": "claude",
+      "score": 9,
+      "reason": "A clean, clearly recognizable orange tabby cat sits on a wooden windowsill in front of a window showing sky and hills, with warm colors and a balanced layout.",
+      "seconds": 54.2,
+      "toolCalls": 57,
+      "steps": 50,
+      "colors": 208
+    },
+    {
+      "query": "sunset over the sea with a sailboat",
+      "image": "03-sunset-over-the-sea-with-a-sailboat.png",
+      "agent": "claude",
+      "score": 9,
+      "reason": "A clear sunset with banded sky, a half-set sun reflected on a dark blue sea and a recognizable sailboat silhouette, in fitting colors and a well-balanced layout.",
+      "seconds": 58.8,
+      "toolCalls": 67,
+      "steps": 57,
+      "colors": 241
+    },
+    {
+      "query": "a cozy house with a tree and a fence",
+      "image": "04-a-cozy-house-with-a-tree-and-a-fence.png",
+      "agent": "claude",
+      "score": 9,
+      "reason": "A clear, warm house with lit windows and a smoking chimney, an apple tree, and a white picket fence, all in a pleasant, well-composed scene.",
+      "seconds": 55.6,
+      "toolCalls": 64,
+      "steps": 56,
+      "colors": 145
+    },
+    {
+      "query": "a smiling cartoon face",
+      "image": "05-a-smiling-cartoon-face.png",
+      "agent": "claude",
+      "score": 9,
+      "reason": "A clear, nicely drawn yellow cartoon face with eyes, eyebrows, rosy cheeks and a big open-mouth smile on a clean blue background.",
+      "seconds": 30.5,
+      "toolCalls": 30,
+      "steps": 17,
+      "colors": 149
+    },
+    {
+      "query": "a night sky with a full moon and stars",
+      "image": "06-a-night-sky-with-a-full-moon-and-stars.png",
+      "agent": "claude",
+      "score": 8,
+      "reason": "A clear full moon with craters, scattered twinkling stars and a dark navy sky over hill silhouettes make a fitting composition, though the style is simple.",
+      "seconds": 36.8,
+      "toolCalls": 31,
+      "steps": 46,
+      "colors": 61
+    },
+    {
+      "query": "a bicycle",
+      "image": "07-a-bicycle.png",
+      "agent": "claude",
+      "score": 9,
+      "reason": "A clear, well-proportioned red road bicycle with spoked wheels, chainring, handlebars and saddle on a clean sky-and-grass background; flat style but clearly and nicely a bicycle.",
+      "seconds": 52.3,
+      "toolCalls": 44,
+      "steps": 51,
+      "colors": 296
+    },
+    {
+      "query": "a bowl of ramen with chopsticks",
+      "image": "08-a-bowl-of-ramen-with-chopsticks.png",
+      "agent": "claude",
+      "score": 9,
+      "reason": "A clear, nicely styled red ramen bowl with noodles, egg, narutomaki, chashu, nori, steam and chopsticks fits the query well.",
+      "seconds": 62.3,
+      "toolCalls": 66,
+      "steps": 49,
+      "colors": 363
+    },
+    {
+      "query": "a lighthouse on a rocky cliff",
+      "image": "09-a-lighthouse-on-a-rocky-cliff.png",
+      "agent": "claude",
+      "score": 8,
+      "reason": "A clearly recognizable red-and-white lighthouse with a light beam sits on a brown rocky cliff above the sea, with fitting colors and good composition, though the rendering is simple and the sky is a bit noisy.",
+      "seconds": 63.1,
+      "toolCalls": 76,
+      "steps": 58,
+      "colors": 404
+    },
+    {
+      "query": "a goldfish in a round bowl",
+      "image": "10-a-goldfish-in-a-round-bowl.png",
+      "agent": "claude",
+      "score": 9,
+      "reason": "A clear orange goldfish swims in a round glass bowl with water, plants, gravel and bubbles, in a clean, well-composed style.",
+      "seconds": 52.7,
+      "toolCalls": 58,
+      "steps": 43,
+      "colors": 445
+    }
+  ]
+}

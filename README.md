@@ -33,6 +33,22 @@ Or in any MCP client config:
 
 Then just ask: *"Draw me a cat."* The `draw` prompt walks the agent through it.
 
+## Examples
+
+Ten queries, each painted by Claude through these tools on a 256×256 canvas. Score is the vision judge's 1-10.
+
+<!-- examples:start -->
+| | |
+|:---:|:---:|
+| <img src="examples/01-a-red-apple-on-a-wooden-table.png" width="256" alt="a red apple on a wooden table"><br>*"a red apple on a wooden table"*<br>9/10 | <img src="examples/02-a-cat-sitting-on-a-windowsill.png" width="256" alt="a cat sitting on a windowsill"><br>*"a cat sitting on a windowsill"*<br>9/10 |
+| <img src="examples/03-sunset-over-the-sea-with-a-sailboat.png" width="256" alt="sunset over the sea with a sailboat"><br>*"sunset over the sea with a sailboat"*<br>9/10 | <img src="examples/04-a-cozy-house-with-a-tree-and-a-fence.png" width="256" alt="a cozy house with a tree and a fence"><br>*"a cozy house with a tree and a fence"*<br>9/10 |
+| <img src="examples/05-a-smiling-cartoon-face.png" width="256" alt="a smiling cartoon face"><br>*"a smiling cartoon face"*<br>9/10 | <img src="examples/06-a-night-sky-with-a-full-moon-and-stars.png" width="256" alt="a night sky with a full moon and stars"><br>*"a night sky with a full moon and stars"*<br>8/10 |
+| <img src="examples/07-a-bicycle.png" width="256" alt="a bicycle"><br>*"a bicycle"*<br>9/10 | <img src="examples/08-a-bowl-of-ramen-with-chopsticks.png" width="256" alt="a bowl of ramen with chopsticks"><br>*"a bowl of ramen with chopsticks"*<br>9/10 |
+| <img src="examples/09-a-lighthouse-on-a-rocky-cliff.png" width="256" alt="a lighthouse on a rocky cliff"><br>*"a lighthouse on a rocky cliff"*<br>8/10 | <img src="examples/10-a-goldfish-in-a-round-bowl.png" width="256" alt="a goldfish in a round bowl"><br>*"a goldfish in a round bowl"*<br>9/10 |
+<!-- examples:end -->
+
+Rebuild with `node bench/run.js --agent claude --judge claude` then `node bench/examples.js bench/results/<run>`.
+
 ## Brushes
 
 | Brush | Feel |
