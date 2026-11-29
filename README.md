@@ -4,7 +4,7 @@
 
 **A paint app for AI agents.** Pick a brush, pick a color, paint on real RGBA layers over MCP — and watch it happen live.
 
-Zero dependencies · Node ≥ 18 · ffmpeg only for MP4 · Pure JS PNG encoder · MIT
+Zero dependencies · Node ≥ 18 · ffmpeg for MP4, img2webp for WebP · Pure JS PNG/APNG/GIF encoders · MIT
 
 </div>
 
@@ -77,6 +77,20 @@ One `new_animation` of 120 frames at 1440×2560, painted frame by frame through 
 
 Rebuild with `node scripts/reel.js` (a quick draft: `node scripts/reel.js --width 360 --out /tmp/reel`).
 <!-- reel:end -->
+
+### KakaoTalk animated emoticons: 360×360 transparent WebP
+
+Three original **Mochi Cat** animated stickers painted through `new_animation`, RGBA layers and a white sticker halo so they read cleanly on both KakaoTalk's sky-blue and dark-mode chats. Each meets KakaoTalk Emoticon Studio's animated proposal specs: **360×360**, transparent RGBA background, **24 frames at 12 fps** (2 s seamless loop), and **animated WebP ≤ 650 KB** (with a matching pure-JS looping APNG).
+
+<!-- emoticon:start -->
+| | | |
+|:---:|:---:|:---:|
+| <img src="examples/emoticon/01-cheer.webp" width="200" alt="Mochi Cat cheering joyfully"><br>**Cheer!** · <a href="examples/emoticon/01-cheer.webp">webp</a> · <a href="examples/emoticon/01-cheer.png">apng</a> | <img src="examples/emoticon/02-heart.webp" width="200" alt="Mochi Cat hugging a pulsing heart"><br>**Heart!** · <a href="examples/emoticon/02-heart.webp">webp</a> · <a href="examples/emoticon/02-heart.png">apng</a> | <img src="examples/emoticon/03-sleepy.webp" width="200" alt="Mochi Cat nodding off with a sleep bubble"><br>**Sleepy Zzz** · <a href="examples/emoticon/03-sleepy.webp">webp</a> · <a href="examples/emoticon/03-sleepy.png">apng</a> |
+
+<p align="center">360×360 · transparent RGBA · WebP (≤ 650 KB) &amp; APNG · 24 frames · 12 fps · 2 s</p>
+
+Rebuild with `node scripts/emoticon.js` (single sample or 4-loop studio export: `node scripts/emoticon.js --only cheer --loops 4 --out /tmp/emoticon`).
+<!-- emoticon:end -->
 
 ## Brushes
 
@@ -162,7 +176,7 @@ Palette names (`red`, `sky`, `skin`, …), `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgba
 | `undo` | Step back (10 levels, layer changes included) |
 | `view_canvas` | See the picture (or one layer) as a PNG, auto-upscaled when small |
 | `save_canvas` | Write the flattened PNG file |
-| `save_frames` / `save_animation` | Write every frame as numbered RGBA PNGs / as one looping APNG at the set fps |
+| `save_frames` / `save_animation` | Write every frame as numbered RGBA PNGs / as an animated WebP (`.webp`, needs `img2webp`) or looping APNG (`.png`) at the set fps |
 | `save_video` | Write the animation as an H.264 MP4 for Reels, Shorts and TikTok (`loops`, `scale`, `background`; needs ffmpeg) |
 | `save_timelapse` | Write the whole process, blank canvas to last stroke, as an animated GIF |
 | `get_feedback` | Read the user's preview comments with their coordinates, plus the canvas with each spot outlined |
@@ -181,6 +195,7 @@ The first `new_canvas` starts a page on `http://127.0.0.1:<port>/`: the canvas o
 | `DRAWING_MCP_PREVIEW=0` | Turn the preview off |
 | `DRAWING_MCP_PREVIEW_PORT=4777` | Pin the port (default: a free one) |
 | `DRAWING_MCP_FFMPEG=/path/to/ffmpeg` | ffmpeg for `save_video` (default: `ffmpeg` on PATH) |
+| `DRAWING_MCP_IMG2WEBP=/path/to/img2webp` | img2webp for `save_animation` `.webp` export (default: `img2webp` on PATH) |
 
 ## Benchmark: watch an agent paint
 

@@ -5,6 +5,7 @@ import { Canvas, BRUSHES, BRUSH_GROUPS, PALETTE, MAX_SIDE, parseColor } from './
 import { encodeAPNG, encodePNG } from './png.js';
 import { Recorder } from './recorder.js';
 import { writeMP4 } from './video.js';
+import { writeWebP } from './webp.js';
 
 const point = { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '[x, y] in pixels, origin top-left' };
 const points = { type: 'array', items: point };
@@ -68,10 +69,14 @@ export const TOOLS = [
   },
   {
     name: 'save_animation',
-    description: 'Save all drawn animation frames as a looping animated PNG (APNG) at the configured FPS, preserving RGBA pixels.',
+    description: 'Save all drawn animation frames at the configured FPS, preserving RGBA pixels and transparent backgrounds: .webp writes an animated WebP (ready for KakaoTalk emoticons and stickers; needs img2webp), and .png writes a looping APNG.',
     inputSchema: {
       type: 'object',
-      properties: { path: { type: 'string', description: 'Output file path, e.g. animation.png' } },
+      properties: {
+        path: { type: 'string', description: 'Output file path, e.g. animation.png or emoticon.webp' },
+        loops: { type: 'integer', minimum: 0, maximum: 20, default: 0, description: 'Loop count: 0 loops forever, 1-20 plays that many times (e.g. 4 for KakaoTalk Studio)' },
+        quality: { type: 'integer', minimum: 1, maximum: 100, default: 85, description: 'WebP compression quality 1-100 (100 is lossless; ignored for APNG)' },
+      },
       required: ['path'],
     },
   },
@@ -496,15 +501,7 @@ export class DrawingBoard {
       case 'new_animation': return this.newAnimation(a);
       case 'select_frame': return this.selectFrame(a);
       case 'save_frames': return this.saveFrames(a.directory);
-      case 'save_animation': {
-        if (!a.path) throw new Error('path is required');
-        const out = resolve(String(a.path));
-        const png = this.animationPNG();
-        const { frameCount, fps } = this.animationInfo();
-        mkdirSync(dirname(out), { recursive: true });
-        writeFileSync(out, png);
-        return text(`Saved a looping APNG with ${frameCount} frames at ${fps} fps to ${out}`);
-      }
+      case 'save_animation': return this.saveAnimation(a);
       case 'save_video': return this.saveVideo(a);
       case 'get_palette':
         return text(JSON.stringify({
@@ -677,9 +674,27 @@ export class DrawingBoard {
     return text(`Selected ${this.status()}`);
   }
 
-  animationPNG() {
+  animationPNG(loops = 0) {
     const { frames, blank, fps } = this.requireAnimation();
-    return encodeAPNG(blank.width, blank.height, frames.map((frame) => () => (frame ?? blank).composite()), fps);
+    return encodeAPNG(blank.width, blank.height, frames.map((frame) => () => (frame ?? blank).composite()), fps, loops);
+  }
+
+  async saveAnimation(a) {
+    const { frames, blank, fps } = this.requireAnimation();
+    if (!a.path) throw new Error('path is required');
+    const out = resolve(String(a.path));
+    const loops = a.loops ?? 0, quality = a.quality ?? 85;
+    if (!Number.isInteger(loops) || loops < 0 || loops > 20) throw new Error('loops must be a whole number from 0 to 20');
+    if (!Number.isInteger(quality) || quality < 1 || quality > 100) throw new Error('quality must be a whole number from 1 to 100');
+    mkdirSync(dirname(out), { recursive: true });
+    if (/\.webp$/i.test(out)) {
+      const w = await writeWebP(out, { width: blank.width, height: blank.height, fps, loops, quality, log: this.log,
+        frames: frames.map((f) => () => (f ?? blank).composite()) });
+      return text(`Saved a ${w.width}x${w.height} animated WebP with ${w.frames} frames at ${fps} fps (${+w.seconds.toFixed(2)} s, ${(w.bytes / 1024).toFixed(1)} KB, loops=${w.loops}) to ${out}`);
+    }
+    const png = this.animationPNG(loops);
+    writeFileSync(out, png);
+    return text(`Saved a looping APNG with ${frames.length} frames at ${fps} fps to ${out}`);
   }
 
   async saveVideo(a) {
