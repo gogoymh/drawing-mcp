@@ -41,7 +41,7 @@ export function parseArgs(argv) {
   }
   if (!o.queries.length && !o.help) o.queries = loadQueries(join(HERE, 'queries.json'));
   if (!o.agents.length) o.agents = ['claude'];
-  o.agent = o.agents.map(agentLabel).join(', ');
+  o.agent = agentNames(o.agents).map((n) => n.label).join(', ');
   return o;
 }
 
@@ -54,6 +54,24 @@ function loadQueries(file) {
 export const agentLabel = (a) => (a.includes(' ') ? basename(a.trim().split(/\s+/)[0]) : a);
 
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'query';
+
+/**
+ * One { name, label, folder } per agent, in order. Agents whose run folders would clash (e.g. `node a.js` and `node b.js`)
+ * get -1, -2, ... so each writes to its own folders and keeps its own average; a number another agent uses is skipped.
+ */
+export function agentNames(agents) {
+  const names = agents.map(agentLabel), count = new Map();
+  for (const n of names) count.set(slug(n), (count.get(slug(n)) || 0) + 1);
+  const taken = new Set([...count].filter(([, c]) => c === 1).map(([folder]) => folder));
+  return names.map((name) => {
+    const base = slug(name);
+    if (count.get(base) === 1) return { name, label: name, folder: base };
+    let i = 1;
+    while (taken.has(`${base}-${i}`)) i++;
+    taken.add(`${base}-${i}`);
+    return { name, label: `${name}-${i}`, folder: `${base}-${i}` };
+  });
+}
 
 /** Run the agent process, kill it on timeout, keep its output. */
 function runAgent({ cmd, args }, { cwd, timeoutSec }) {
@@ -185,16 +203,22 @@ export async function runBench(o) {
   const out = resolve(o.out || join(HERE, 'results', startedAt.replace(/[:.]/g, '-').slice(0, 19)));
   mkdirSync(out, { recursive: true });
   const agents = o.agents || [o.agent];
-  const jobs = agents.flatMap((agent) => o.queries.map((query, qi) => ({ agent, label: agentLabel(agent), query, qi })));
+  const named = agentNames(agents), labels = named.map((n) => n.label);
+  const jobs = agents.flatMap((agent, ai) => o.queries.map((query, qi) => ({ agent, ...named[ai], query, qi })));
   // One worker per run that may go at once: a run is one agent on one query, so the cap is agents x queries.
   const workers = Math.max(1, Math.min(o.parallel || 1, jobs.length));
-  log(`agent ${agents.map(agentLabel).join(', ')}, ${o.queries.length} queries, ${jobs.length} runs, ${workers} at a time, ${o.size}px canvas${o.judge ? `, judge ${o.judge}` : ''} -> ${out}`);
+  // Only the names are logged: a command template may carry secrets.
+  for (const name of new Set(named.filter((n) => n.label !== n.name).map((n) => n.name))) {
+    const same = named.filter((n) => n.name === name && n.label !== n.name);
+    log(`agent name "${name}" is used ${same.length} times: numbered ${same.map((n) => n.label).join(', ')} in the order given`);
+  }
+  log(`agent ${labels.join(', ')}, ${o.queries.length} queries, ${jobs.length} runs, ${workers} at a time, ${o.size}px canvas${o.judge ? `, judge ${o.judge}` : ''} -> ${out}`);
   const runs = new Array(jobs.length);
   let next = 0;
   const worker = async () => {
     while (next < jobs.length) {
-      const i = next++, { agent, label, query, qi } = jobs[i];
-      const name = `${agents.length > 1 ? `${slug(label)}-` : ''}${String(qi + 1).padStart(2, '0')}-${slug(query)}`, dir = join(out, name);
+      const i = next++, { agent, label, folder, query, qi } = jobs[i];
+      const name = `${agents.length > 1 ? `${folder}-` : ''}${String(qi + 1).padStart(2, '0')}-${slug(query)}`, dir = join(out, name);
       mkdirSync(dir, { recursive: true });
       const mcpConfigPath = join(dir, 'mcp.json');
       writeFileSync(mcpConfigPath, JSON.stringify(mcpConfig(dir), null, 2));
@@ -220,7 +244,7 @@ export async function runBench(o) {
     }
   };
   await Promise.all(Array.from({ length: workers }, worker));
-  const summary = { agent: agents.map(agentLabel).join(', '), agents: agents.map(agentLabel), model: o.model, size: o.size, startedAt,
+  const summary = { agent: labels.join(', '), agents: labels, model: o.model, size: o.size, startedAt,
     ...(o.judge && { judge: agentLabel(o.judge), judgeModel: o.judgeModel }), byAgent: averages(runs), runs };
   if (o.judge) for (const [a, s] of Object.entries(summary.byAgent)) log(`${a}: avg ${s.avgScore ?? '-'}/10 over ${s.judged}/${s.runs} judged`);
   writeFileSync(join(out, 'results.json'), JSON.stringify(summary, null, 2));
@@ -280,6 +304,7 @@ const USAGE = `Usage: node bench/run.js [--agent claude|codex|scripted|"cmd {pro
        [--judge claude|codex|"cmd {image} {query}"] [--judge-model M] [--judge-timeout 180]
 Without --query it runs bench/queries.json. Repeat --agent (or a,b) to compare agents.
 --parallel is how many runs (one agent on one query) go at the same time.
+Agents with the same name (node a.js, node b.js) are numbered in the order given: node-1, node-2.
        node bench/run.js --rejudge <results dir> --judge <judge> [--judge-model M] [--parallel 4]
 --judge has a vision model score each final.png against its query (1-10 and a one-line reason).
 --rejudge scores an earlier run's final.png files again (no redraw) and shows the gap to the previous judge.`;
