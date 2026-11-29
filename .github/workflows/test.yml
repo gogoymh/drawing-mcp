@@ -1,6 +1,7 @@
 name: test
 
-on: push
+# CI is off: the workflow only runs when started by hand. To turn it back on, change this to `on: push`.
+on: workflow_dispatch
 
 permissions:
   contents: read

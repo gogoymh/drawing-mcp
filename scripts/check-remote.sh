@@ -8,6 +8,7 @@
 #   sh scripts/check-remote.sh autopush   a merge can be pushed without a prompt, as Preconquer pushes
 #   sh scripts/check-remote.sh secrets    no key, token or private key in anything that was pushed
 #   sh scripts/check-remote.sh ci         GitHub ran npm test on the commit checked out here, and Node 18 and 22 passed
+#                                         (fails at once while test.yml does not run on push)
 set -u
 PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 export PATH
@@ -110,6 +111,8 @@ case "${1:-}" in
     ;;
 
   ci)
+    grep -q '^on: push$' "$(dirname "$0")/../.github/workflows/test.yml" 2>/dev/null \
+      || fail "CI is off: .github/workflows/test.yml does not run on push"
     command -v gh >/dev/null || fail "the GitHub CLI (gh) was not found"
     sha=$(git rev-parse HEAD)
     short=${sha%"${sha#???????}"}
