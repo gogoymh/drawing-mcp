@@ -11,6 +11,17 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const RUN = join(ROOT, 'bench/run.js'), EXAMPLES = join(ROOT, 'bench/examples.js');
 const committed = () => JSON.parse(readFileSync(join(ROOT, 'examples/examples.json'), 'utf8')).examples;
 
+/** Run a node script with a deadline: a hung child is killed and fails the test instead of stalling npm test. */
+function node(args, timeout = 60_000) {
+  execFileSync(process.execPath, args, { stdio: 'ignore', timeout, killSignal: 'SIGKILL' });
+}
+
+test('examples: an example command times out, kills the hung child and fails', () => {
+  const started = Date.now();
+  assert.throws(() => node(['-e', 'setInterval(() => {}, 1000)'], 500), { code: 'ETIMEDOUT' });
+  assert.ok(Date.now() - started < 10_000);
+});
+
 /** Distinct 5-bit colors and the share of pixels that differ from the most common color. */
 function variety(png) {
   const counts = new Map(), d = png.data;
@@ -50,9 +61,9 @@ test('examples: bench/examples.js turns a bench run into PNGs, examples.json and
   const tmp = mkdtempSync(join(tmpdir(), 'dm-examples-'));
   try {
     const run = join(tmp, 'run'), out = join(tmp, 'examples'), readme = join(tmp, 'README.md');
-    execFileSync(process.execPath, [RUN, '--agent', 'scripted', '--query', 'a "red" apple', '--query', 'two cats', '--query', 'sea', '--size', '64', '--parallel', '3', '--out', run], { stdio: 'ignore' });
+    node([RUN, '--agent', 'scripted', '--query', 'a "red" apple', '--query', 'two cats', '--query', 'sea', '--size', '64', '--parallel', '3', '--out', run]);
     writeFileSync(readme, '# x\n<!-- examples:start -->\nold\n<!-- examples:end -->\ntail\n');
-    execFileSync(process.execPath, [EXAMPLES, run, '--out', out, '--readme', readme], { stdio: 'ignore' });
+    node([EXAMPLES, run, '--out', out, '--readme', readme]);
     const { size, examples } = JSON.parse(readFileSync(join(out, 'examples.json'), 'utf8'));
     assert.equal(size, 64);
     assert.deepEqual(examples.map((e) => e.image), ['01-a-red-apple.png', '02-two-cats.png', '03-sea.png']);

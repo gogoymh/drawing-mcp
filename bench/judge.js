@@ -1,6 +1,7 @@
 // Vision judge: a model looks at final.png and scores how well it matches the query (1-10, one-line reason).
 import { spawn } from 'node:child_process';
 import { basename } from 'node:path';
+import { killAfter } from './child.js';
 
 /** The words every judge gets, so scores are comparable across agents. */
 export function judgePrompt(query, image) {
@@ -59,9 +60,9 @@ function run({ cmd, args }, { cwd, timeoutSec }) {
     const child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', () => {});
-    const timer = setTimeout(() => { timedOut = true; child.kill('SIGTERM'); }, timeoutSec * 1000);
-    child.on('error', (err) => { clearTimeout(timer); done({ code: -1, out: err.message, timedOut }); });
-    child.on('close', (code) => { clearTimeout(timer); done({ code, out, timedOut }); });
+    const cancel = killAfter(child, timeoutSec * 1000, () => { timedOut = true; });
+    child.on('error', (err) => { cancel(); done({ code: -1, out: err.message, timedOut }); });
+    child.on('close', (code) => { cancel(); done({ code, out, timedOut }); });
   });
 }
 
@@ -71,7 +72,7 @@ export async function judgeImage(judge, { image, query, model, cwd, timeoutSec =
   let command;
   try { command = judgeCommand(judge, { image, query, model }); } catch (err) { return { judge: label, score: null, judgeError: err.message }; }
   const res = await run(command, { cwd, timeoutSec });
-  const verdict = res.code === 0 ? parseVerdict(res.out) : null;
+  const verdict = res.code === 0 && !res.timedOut ? parseVerdict(res.out) : null;
   if (verdict) return { judge: label, ...verdict };
   const why = res.timedOut ? 'judge timed out' : res.code !== 0 ? `judge exited ${res.code}` : 'no score in judge reply';
   return { judge: label, score: null, judgeError: `${why}: ${res.out.trim().slice(-200)}` };
