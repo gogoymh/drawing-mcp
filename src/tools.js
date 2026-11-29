@@ -1,9 +1,9 @@
 // MCP tool definitions and handlers for the drawing board.
 import { writeFileSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { Canvas, BRUSHES, BRUSH_GROUPS, PALETTE, MAX_SIDE, parseColor } from './canvas.js';
+import { Canvas, BRUSHES, BRUSH_GROUPS, PALETTE, MAX_SIDE, parseColor, layerPixels, shapeGeometry } from './canvas.js';
 import { encodeAPNG, encodePNG } from './png.js';
-import { Recorder } from './recorder.js';
+import { Recorder, resize } from './recorder.js';
 import { writeMP4 } from './video.js';
 
 const point = { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '[x, y] in pixels, origin top-left' };
@@ -50,11 +50,29 @@ export const TOOLS = [
   },
   {
     name: 'select_frame',
-    description: 'Switch the drawing tools and live preview to a numbered animation frame. With copyFrom, replace the target frame with a copy of that source frame and its layers.',
+    description: 'Switch the drawing tools and live preview to a numbered animation frame. With copyFrom, replace the target frame with a copy of that source frame and its layers. Optional clearLayers clears just the named layers on the frame so you only redraw what changed.',
     inputSchema: {
       type: 'object',
-      properties: { frame: frameIndex, copyFrom: { ...frameIndex, description: 'Optional source frame to copy over the target' } },
+      properties: {
+        frame: frameIndex,
+        copyFrom: { ...frameIndex, description: 'Optional source frame to copy over the target' },
+        clearLayers: { type: 'array', items: layerRef, description: 'Optional layers to clear on the selected frame' },
+        activeLayer: { ...layerRef, description: 'Optional layer to make active' },
+      },
       required: ['frame'],
+    },
+  },
+  {
+    name: 'next_frame',
+    description: 'Advance to the next animation frame (or target frame), carrying every layer and its held brush strokes from the current frame (or copyFrom) so unchanged layers stay intact and you only modify the layers that move. Pass clearLayers to clear just the layers you want to redraw with brushes; the reply summarizes their previous strokes so redrawing a nearby pose is easy.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        frame: { ...frameIndex, description: 'Target frame (default: current frame + 1)' },
+        copyFrom: { ...frameIndex, description: 'Source frame whose layers are carried over (default: current frame)' },
+        clearLayers: { type: 'array', items: layerRef, description: 'Layers to clear on the new frame so you can redraw just them' },
+        activeLayer: { ...layerRef, description: 'Layer to make active (default: first cleared layer, else unchanged)' },
+      },
     },
   },
   {
@@ -210,6 +228,72 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: {} },
   },
   {
+    name: 'get_layer',
+    description: 'Inspect the brush strokes and shapes held on a layer (brushes, colors, bounding box and coordinates) on the current canvas or on any animation frame (e.g. frame=1 to align the end of a loop with the start).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        layer: layerRef,
+        frame: { ...frameIndex, description: 'Animation frame to inspect (default: current frame)' },
+      },
+    },
+  },
+  {
+    name: 'copy_layer',
+    description: 'Copy one or more brush-painted layers (pixels and held brush strokes) from another animation frame onto the current frame, replacing same-named layers in place or adding new ones without touching other layers.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        fromFrame: { ...frameIndex, description: 'Source animation frame' },
+        layer: layerRef,
+        layers: { type: 'array', items: layerRef, description: 'Several layers to copy in order' },
+        toLayer: { type: 'string', description: 'Optional target layer name when copying a single layer' },
+      },
+      required: ['fromFrame'],
+    },
+  },
+  {
+    name: 'transform_layer',
+    description: 'Modify one or more layers on the current frame without touching other layers: re-renders the layer\'s held brush strokes shifted (dx, dy), scaled (scaleX, scaleY) or rotated (rotate degrees around anchor) with crisp original brushes, or wraps layer pixels across canvas edges (wrap=true for seamless rising bubbles, falling snow or drifting clouds). Pass fromFrame (e.g. 1) to transform relative to that frame without drift. Pass updates to modify several layers in one call.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        layer: layerRef,
+        fromFrame: { ...frameIndex, description: 'Transform the layer as held on this frame instead of accumulating on the current frame' },
+        fromLayer: layerRef,
+        dx: { type: 'number', default: 0, description: 'Horizontal shift in px' },
+        dy: { type: 'number', default: 0, description: 'Vertical shift in px' },
+        scaleX: { type: 'number', default: 1 },
+        scaleY: { type: 'number', default: 1 },
+        rotate: { type: 'number', default: 0, description: 'Rotation in degrees' },
+        anchor: { ...point, description: '[x, y] pivot for scale/rotate (default: center of the layer\'s strokes)' },
+        wrap: { type: 'boolean', default: false, description: 'Wrap pixels across canvas edges (seamless loops for particles/clouds)' },
+        opacity: { type: 'number', minimum: 0, maximum: 1 },
+        updates: {
+          type: 'array',
+          description: 'Batch several layer updates on the current frame in one call',
+          items: {
+            type: 'object',
+            properties: {
+              layer: layerRef,
+              fromFrame: frameIndex,
+              fromLayer: layerRef,
+              dx: { type: 'number' },
+              dy: { type: 'number' },
+              scaleX: { type: 'number' },
+              scaleY: { type: 'number' },
+              rotate: { type: 'number' },
+              anchor: point,
+              wrap: { type: 'boolean' },
+              opacity: { type: 'number', minimum: 0, maximum: 1 },
+            },
+            required: ['layer'],
+          },
+        },
+      },
+    },
+  },
+  {
     name: 'undo',
     description: 'Undo the last drawing or layer action (up to 10 steps).',
     inputSchema: { type: 'object', properties: {} },
@@ -257,9 +341,9 @@ const MAX_ROUNDS = 10;
 const MARKS = [[255, 59, 48], [0, 122, 255], [255, 149, 0], [175, 82, 222], [52, 199, 89]];
 
 /** Tools that change the picture: the live preview refreshes after each. */
-const MUTATING = new Set(['new_canvas', 'new_animation', 'select_frame', 'stroke', 'draw_shape', 'fill', 'erase', 'undo', 'add_layer', 'select_layer', 'set_layer', 'merge_layers', 'delete_layer', 'select_brush', 'select_color']);
+const MUTATING = new Set(['new_canvas', 'new_animation', 'select_frame', 'next_frame', 'copy_layer', 'transform_layer', 'stroke', 'draw_shape', 'fill', 'erase', 'undo', 'add_layer', 'select_layer', 'set_layer', 'merge_layers', 'delete_layer', 'select_brush', 'select_color']);
 /** Tools that can change how the picture looks: the recorder captures a frame after each (stroke records per stroke itself). */
-const DRAWS = new Set(['new_canvas', 'new_animation', 'select_frame', 'draw_shape', 'fill', 'undo', 'set_layer', 'merge_layers', 'delete_layer']);
+const DRAWS = new Set(['new_canvas', 'new_animation', 'select_frame', 'next_frame', 'copy_layer', 'transform_layer', 'draw_shape', 'fill', 'undo', 'set_layer', 'merge_layers', 'delete_layer']);
 
 const text = (t) => ({ content: [{ type: 'text', text: t }] });
 const fail = (t) => ({ content: [{ type: 'text', text: t }], isError: true });
@@ -487,7 +571,7 @@ export class DrawingBoard {
 
   layersText() {
     const c = this.requireCanvas();
-    return c.layerInfo().map((l) => `${l.active ? '▶' : ' '} ${l.index}: ${l.name}${l.visible ? '' : ' (hidden)'}${l.opacity < 1 ? ` ${Math.round(l.opacity * 100)}%` : ''}`).reverse().join('\n');
+    return c.layerInfo().map((l) => `${l.active ? '▶' : ' '} ${l.index}: ${l.name}${l.visible ? '' : ' (hidden)'}${l.opacity < 1 ? ` ${Math.round(l.opacity * 100)}%` : ''}${l.ops ? ` (${l.ops} op${l.ops === 1 ? '' : 's'})` : ''}`).reverse().join('\n');
   }
 
   async dispatch(name, a) {
@@ -495,6 +579,7 @@ export class DrawingBoard {
       case 'new_canvas': return this.newCanvas(a);
       case 'new_animation': return this.newAnimation(a);
       case 'select_frame': return this.selectFrame(a);
+      case 'next_frame': return this.nextFrame(a);
       case 'save_frames': return this.saveFrames(a.directory);
       case 'save_animation': {
         if (!a.path) throw new Error('path is required');
@@ -519,15 +604,24 @@ export class DrawingBoard {
         const c = this.requireCanvas();
         const list = a.strokes || (a.points ? [a.points] : null);
         if (!list || !list.length) throw new Error('Pass points (one stroke) or strokes (several)');
+        const clean = list.map((s) => s.map((p) => {
+          const [x, y] = Array.isArray(p) ? p : [p?.x, p?.y];
+          if (!Number.isFinite(+x) || !Number.isFinite(+y)) throw new Error(`Invalid point ${JSON.stringify(p)}`);
+          return [+x, +y];
+        }));
         c.snapshot();
-        for (const s of list) { c.stroke(s, this.brush, this.color); this.recorder.frame(c); }
-        return text(`Drew ${list.length} stroke(s) with ${this.brushName}.`);
+        const seeds = clean.map(() => ++c.strokeCount);
+        clean.forEach((s, k) => { c.stroke(s, this.brush, this.color, seeds[k]); this.recorder.frame(c); });
+        c.pushOp({ type: 'stroke', brushName: this.brushName, brush: { ...this.brush }, color: [...this.color], strokes: clean, seeds });
+        return text(`Drew ${clean.length} stroke(s) with ${this.brushName}.`);
       }
       case 'draw_shape': return this.drawShape(a);
       case 'fill': {
         const c = this.requireCanvas();
+        const erase = !!this.brush.erase;
         c.snapshot();
-        const n = c.floodFill(a.x, a.y, this.brush.erase ? c.eraseColor() : this.color, a.tolerance ?? 0);
+        const n = c.floodFill(a.x, a.y, erase ? c.eraseColor() : this.color, a.tolerance ?? 0);
+        c.pushOp({ type: 'fill', x: Math.floor(a.x), y: Math.floor(a.y), tolerance: a.tolerance ?? 0, color: [...this.color], erase });
         return text(`Filled ${n} pixel(s).`);
       }
       case 'erase': return this.erase(a);
@@ -564,6 +658,9 @@ export class DrawingBoard {
         return text(`Deleted layer "${name}". Layers (top first):\n${this.layersText()}`);
       }
       case 'list_layers': return text(`Layers (top first):\n${this.layersText()}`);
+      case 'get_layer': return this.getLayer(a);
+      case 'copy_layer': return this.copyLayer(a);
+      case 'transform_layer': return this.transformLayerTool(a);
       case 'undo': return text(this.requireCanvas().undo() ? 'Undid the last action.' : 'Nothing to undo.');
       case 'view_canvas': {
         const c = this.requireCanvas();
@@ -652,7 +749,7 @@ export class DrawingBoard {
     return { frame, frameCount: frames.length, fps };
   }
 
-  selectFrame({ frame, copyFrom }) {
+  selectFrame({ frame, copyFrom, clearLayers, activeLayer }) {
     const animation = this.requireAnimation();
     const { frames, blank } = animation;
     const valid = (n) => Number.isInteger(n) && n >= 1 && n <= frames.length;
@@ -666,6 +763,19 @@ export class DrawingBoard {
     frames[index] ??= blank.fork();
     this.canvas = frames[index];
     this.canvas.unpack();
+    const notes = [];
+    if (Array.isArray(clearLayers) && clearLayers.length) {
+      if (copyFrom === undefined) this.canvas.snapshot(false);
+      for (const ref of clearLayers) {
+        const li = this.canvas.layerIndex(ref), l = this.canvas.layers[li];
+        notes.push(summarizeLayerOps(l, copyFrom ?? frame));
+        const fresh = new Uint8ClampedArray(this.canvas.width * this.canvas.height * 4);
+        if (l.paper && l.paper[3] > 0) for (let i = 0; i < fresh.length; i += 4) fresh.set(l.paper, i);
+        this.canvas.layers[li] = { ...l, data: fresh, ops: [] };
+      }
+    }
+    if (activeLayer !== undefined) this.canvas.selectLayer(activeLayer);
+    else if (Array.isArray(clearLayers) && clearLayers.length) this.canvas.selectLayer(clearLayers[0]);
     // Only the selected frame keeps raw pixels: a 2K frame is 15 MB a layer, packed it is usually well under 1 MB.
     if (prev !== this.canvas && frames.includes(prev)) {
       const t = Date.now(), bytes = prev.pack();
@@ -674,12 +784,98 @@ export class DrawingBoard {
     const switched = animation.frame !== frame;
     animation.frame = frame;
     if (switched) this.feedbackChanged();
-    return text(`Selected ${this.status()}`);
+    const extra = notes.length ? `\nCleared for redraw:\n${notes.join('\n')}` : '';
+    return text(`Selected ${this.status()}${extra}`);
   }
 
-  animationPNG() {
+  nextFrame({ frame, copyFrom, clearLayers, activeLayer } = {}) {
+    const animation = this.requireAnimation();
+    const src = copyFrom ?? animation.frame;
+    const dst = frame ?? animation.frame + 1;
+    if (dst > animation.frames.length) throw new Error(`Already at frame ${animation.frame}/${animation.frames.length}`);
+    return this.selectFrame({ frame: dst, ...(dst !== src && { copyFrom: src }), clearLayers, activeLayer });
+  }
+
+  frameCanvas(frame) {
+    if (frame == null) return this.requireCanvas();
+    const animation = this.requireAnimation();
+    if (!Number.isInteger(frame) || frame < 1 || frame > animation.frames.length) {
+      throw new Error(`frame must be a whole number from 1 to ${animation.frames.length}`);
+    }
+    return animation.frames[frame - 1] ?? animation.blank;
+  }
+
+  getLayer({ layer, frame } = {}) {
+    const c = this.frameCanvas(frame);
+    const li = layer == null && c === this.canvas ? c.active : c.layerIndex(layer ?? 0);
+    const l = c.layers[li], bounds = c.layerBounds(li, l), ops = (l.ops || []).map(compactOp);
+    return text(JSON.stringify({
+      ...(this.animation && { frame: frame ?? this.animation.frame }),
+      index: li, name: l.name, visible: l.visible, opacity: l.opacity, bounds, opCount: ops.length, ops,
+    }, null, 1));
+  }
+
+  copyLayer({ fromFrame, layer, layers, toLayer } = {}) {
+    const animation = this.requireAnimation();
+    if (fromFrame === animation.frame) throw new Error('fromFrame must be a different frame than the active frame');
+    const srcCanvas = this.frameCanvas(fromFrame), dstCanvas = this.requireCanvas();
+    const refs = Array.isArray(layers) && layers.length ? layers : layer != null ? [layer] : null;
+    if (!refs) throw new Error('Pass layer or layers to copy');
+    if (toLayer && refs.length > 1) throw new Error('toLayer only applies when copying a single layer');
+    dstCanvas.snapshot(false);
+    const copied = [];
+    for (const ref of refs) {
+      const si = srcCanvas.layerIndex(ref), sl = srcCanvas.layers[si];
+      const name = toLayer ? String(toLayer).trim() : sl.name;
+      const data = sl.data ? sl.data : layerPixels(sl); // copy-on-write: snapshot slices before drawing
+      const { z: _z, ...rest } = sl;
+      const entry = { ...rest, name, data, ops: [...(sl.ops || [])] };
+      const existing = dstCanvas.layers.findIndex((o) => o.name.toLowerCase() === name.toLowerCase());
+      if (existing >= 0) {
+        if (existing === 0 && dstCanvas.layers[0].paper) entry.paper = dstCanvas.layers[0].paper;
+        else delete entry.paper;
+        dstCanvas.layers[existing] = entry;
+        dstCanvas.active = existing;
+      } else {
+        if (dstCanvas.layers.length >= 32) throw new Error('At most 32 layers');
+        delete entry.paper;
+        const at = dstCanvas.active + 1;
+        dstCanvas.layers.splice(at, 0, entry);
+        dstCanvas.active = at;
+      }
+      copied.push(name);
+    }
+    return text(`Copied layer(s) ${copied.map((n) => `"${n}"`).join(', ')} from frame ${fromFrame} onto frame ${animation.frame}. Layers (top first):\n${this.layersText()}`);
+  }
+
+  transformLayerTool(a = {}) {
+    const c = this.requireCanvas();
+    const list = Array.isArray(a.updates) && a.updates.length ? a.updates : [a];
+    c.snapshot(false);
+    const names = [];
+    for (const u of list) {
+      const li = c.layerIndex(u.layer);
+      let srcLayer = c.layers[li];
+      if (u.fromFrame != null) {
+        const sc = this.frameCanvas(u.fromFrame);
+        const si = sc.layerIndex(u.fromLayer ?? u.layer ?? c.layers[li].name);
+        srcLayer = sc.layers[si];
+      }
+      c.transformLayer(li, u, srcLayer);
+      names.push(c.layers[li].name);
+    }
+    return text(`Transformed layer(s) ${names.map((n) => `"${n}"`).join(', ')}. ${this.status()}`);
+  }
+
+  animationPNG(maxSide = 0) {
     const { frames, blank, fps } = this.requireAnimation();
-    return encodeAPNG(blank.width, blank.height, frames.map((frame) => () => (frame ?? blank).composite()), fps);
+    const w = blank.width, h = blank.height;
+    const k = maxSide > 0 && Math.max(w, h) > maxSide ? maxSide / Math.max(w, h) : 1;
+    const W = Math.max(1, Math.round(w * k)), H = Math.max(1, Math.round(h * k));
+    return encodeAPNG(W, H, frames.map((frame) => () => {
+      const px = (frame ?? blank).composite();
+      return k < 1 ? resize(px, w, h, W, H) : px;
+    }), fps);
   }
 
   async saveVideo(a) {
@@ -723,7 +919,12 @@ export class DrawingBoard {
     const g = shapeGeometry(a.shape, a, a.points);
     c.snapshot();
     if (fill) fillShape(c, g, this.color, this.brush.opacity, erase);
-    if (outline) c.stroke(g.outline, this.brush, this.color);
+    const seed = outline ? ++c.strokeCount : undefined;
+    if (outline) c.stroke(g.outline, this.brush, this.color, seed);
+    const args = a.shape === 'ellipse' ? { cx: +a.cx, cy: +a.cy, rx: +a.rx, ry: +a.ry }
+      : a.shape === 'rectangle' ? { x: +a.x, y: +a.y, width: +a.width, height: +a.height }
+      : { points: g.polygon.map(([x, y]) => [+x, +y]) };
+    c.pushOp({ type: 'shape', shape: a.shape, args, fill, outline, brushName: this.brushName, brush: { ...this.brush }, color: [...this.color], erase, ...(seed != null && { seed }) });
     return text(`${erase ? 'Erased' : 'Drew'} ${a.shape}.`);
   }
 
@@ -736,16 +937,24 @@ export class DrawingBoard {
     const list = a.strokes || (a.points ? [a.points] : null);
     if (!list?.length && !a.shape && !a.all) throw new Error('Pass points or strokes (a path to erase along), shape (an area) or all=true (the whole layer)');
     const g = a.shape ? shapeGeometry(a.shape, a, a.polygon) : null;
+    const cleanList = list ? list.map((s) => s.map((p) => (Array.isArray(p) ? [+p[0], +p[1]] : [+p.x, +p.y]))) : null;
     const li = c.layerIndex(a.layer), before = c.layers[li].data;
     c.onLayer(li, () => {
       if (a.all) { c.clearLayer(); this.recorder.frame(c); }
       if (g) { fillShape(c, g, [0, 0, 0, 0], brush.opacity, true); this.recorder.frame(c); }
-      if (list) for (const s of list) { c.stroke(s, brush, [0, 0, 0, 255]); this.recorder.frame(c); }
+      const seeds = cleanList ? cleanList.map(() => ++c.strokeCount) : undefined;
+      if (cleanList) cleanList.forEach((s, k) => { c.stroke(s, brush, [0, 0, 0, 255], seeds[k]); this.recorder.frame(c); });
+      if (g || cleanList) {
+        const args = !g ? undefined : a.shape === 'ellipse' ? { cx: +a.cx, cy: +a.cy, rx: +a.rx, ry: +a.ry }
+          : a.shape === 'rectangle' ? { x: +a.x, y: +a.y, width: +a.width, height: +a.height }
+          : { points: g.polygon.map(([x, y]) => [+x, +y]) };
+        c.pushOp({ type: 'erase', eraser: name, brush: { ...brush }, ...(g && { shape: a.shape, args }), ...(cleanList && { strokes: cleanList, seeds }) }, li);
+      }
     });
     const after = c.layers[li].data;
     let n = 0;
     for (let i = 0; i < after.length; i += 4) if (after[i] !== before[i] || after[i + 1] !== before[i + 1] || after[i + 2] !== before[i + 2] || after[i + 3] !== before[i + 3]) n++;
-    const layer = c.layers[li], what = a.all ? 'the whole layer' : [g && a.shape, list && `${list.length} path(s)`].filter(Boolean).join(' and ');
+    const layer = c.layers[li], what = a.all ? 'the whole layer' : [g && a.shape, cleanList && `${cleanList.length} path(s)`].filter(Boolean).join(' and ');
     this.log(`erase ${what} on layer ${li} with ${name}: ${n} px changed`);
     const back = layer.paper ? `the background color rgba(${layer.paper.join(', ')})` : 'transparent';
     if (!n) {
@@ -769,21 +978,35 @@ function makeBrush(name, { size, opacity, hardness, angle, taper } = {}) {
     ...(angle != null && { angle: +angle }), ...(taper != null && { taper: +taper }) };
 }
 
-/** Rectangle, ellipse or polygon from tool arguments: what to fill and the closed path that traces its edge. */
-function shapeGeometry(shape, a, poly) {
-  if (shape === 'ellipse') {
-    const { cx, cy, rx, ry } = a;
-    if ([cx, cy, rx, ry].some((v) => !Number.isFinite(+v))) throw new Error('ellipse needs cx, cy, rx, ry');
-    const n = Math.max(24, Math.ceil(Math.PI * (rx + ry) / 2));
-    return { ellipse: [+cx, +cy, +rx, +ry], outline: Array.from({ length: n + 1 }, (_, i) => [cx + rx * Math.cos((i / n) * 2 * Math.PI), cy + ry * Math.sin((i / n) * 2 * Math.PI)]) };
+function compactPts(pts) {
+  if (pts.length <= 12) return pts.map(([x, y]) => [Math.round(x), Math.round(y)]);
+  const step = (pts.length - 1) / 7;
+  return Array.from({ length: 8 }, (_, i) => { const [x, y] = pts[Math.round(i * step)]; return [Math.round(x), Math.round(y)]; });
+}
+
+function compactOp(op) {
+  if (op.type === 'stroke') {
+    return { type: 'stroke', brush: op.brushName, size: op.brush.size, opacity: op.brush.opacity, color: op.color, strokes: op.strokes.map(compactPts) };
   }
-  if (shape === 'rectangle') {
-    const { x, y, width: w, height: h } = a;
-    if ([x, y, w, h].some((v) => !Number.isFinite(+v))) throw new Error('rectangle needs x, y, width, height');
-    poly = [[+x, +y], [+x + +w, +y], [+x + +w, +y + +h], [+x, +y + +h]];
-  } else if (shape !== 'polygon') throw new Error('shape must be rectangle, ellipse or polygon');
-  if (!Array.isArray(poly) || poly.length < 3) throw new Error('polygon needs at least 3 points');
-  return { polygon: poly, outline: [...poly, poly[0]] };
+  if (op.type === 'shape') {
+    const args = op.shape === 'polygon' ? { points: compactPts(op.args.points) } : op.args;
+    return { type: 'shape', shape: op.shape, ...args, fill: op.fill, outline: op.outline, brush: op.brushName, color: op.color };
+  }
+  if (op.type === 'fill') return { type: 'fill', x: op.x, y: op.y, tolerance: op.tolerance, color: op.color };
+  if (op.type === 'erase') return { type: 'erase', eraser: op.eraser, size: op.brush.size, ...(op.shape && { shape: op.shape }), ...(op.strokes && { strokes: op.strokes.map(compactPts) }) };
+  return op;
+}
+
+function summarizeLayerOps(layer, fromFrame) {
+  const ops = layer.ops || [];
+  if (!ops.length) return `  - "${layer.name}" (was empty on frame ${fromFrame})`;
+  const preview = ops.slice(0, 6).map((o, i) => {
+    const c = compactOp(o);
+    if (c.type === 'stroke') return `[${i}] ${c.brush} size=${c.size} rgba(${c.color.join(',')}) ${c.strokes.length} stroke(s) e.g. ${JSON.stringify(c.strokes[0])}`;
+    if (c.type === 'shape') return `[${i}] ${c.shape} rgba(${c.color.join(',')}) ${JSON.stringify(o.args).slice(0, 80)}`;
+    return `[${i}] ${c.type}`;
+  }).join('; ');
+  return `  - "${layer.name}" (${ops.length} op${ops.length === 1 ? '' : 's'} on frame ${fromFrame}): ${preview}${ops.length > 6 ? ' ...' : ''}`;
 }
 
 function fillShape(c, g, color, opacity, erase) {
