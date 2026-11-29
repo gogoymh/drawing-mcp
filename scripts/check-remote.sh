@@ -132,10 +132,13 @@ case "${1:-}" in
       fi
       sleep 15
     done
-    jobs=$(gh run view "$id" -R "$slug" --json jobs -q '.jobs[] | "\(.name)=\(.conclusion)"' 2>&1) || fail "gh could not read run $id: $jobs"
+    jobs=$(gh run view "$id" -R "$slug" --json jobs -q '.jobs[] | "\(.databaseId) \(.name)=\(.conclusion)"' 2>&1) || fail "gh could not read run $id: $jobs"
     for node in 18 22; do
-      printf '%s\n' "$jobs" | grep -qx "Node $node=success" \
-        || fail "Node $node did not pass on $short ($(echo $jobs)): https://github.com/$slug/actions/runs/$id"
+      printf '%s\n' "$jobs" | grep -q " Node $node=success$" && continue
+      # A job GitHub never started (billing, no runner) has no log: the reason is in its annotation.
+      job=$(printf '%s\n' "$jobs" | grep -m1 " Node $node=" | cut -d' ' -f1)
+      why=$([ -n "$job" ] && gh api "repos/$slug/check-runs/$job/annotations" -q '.[0].message' 2>/dev/null)
+      fail "Node $node did not pass on $short${why:+, GitHub says: $why} https://github.com/$slug/actions/runs/$id"
     done
     [ "$conclusion" = "success" ] || fail "run $id for $short ended as $conclusion: https://github.com/$slug/actions/runs/$id"
     pass "npm test passed on Node 18 and Node 22 for $short: https://github.com/$slug/actions/runs/$id"
