@@ -219,6 +219,113 @@ export class Canvas {
   clearLayer() {
     const d = this.data, p = this.eraseColor();
     if (p[3] === 0) d.fill(0); else for (let i = 0; i < d.length; i += 4) d.set(p, i);
+    this.layers[this.active] = { ...this.layers[this.active], ops: [] };
+  }
+
+  /** Record a drawing operation on layer `li` so frame-to-frame tools can inspect or re-render it. */
+  pushOp(op, li = this.active) {
+    const l = this.layers[li];
+    this.layers[li] = { ...l, ops: [...(l.ops || []), op] };
+  }
+
+  /** Bounding box { x, y, width, height } of painted pixels on layer `l`, or null when empty. */
+  layerBounds(li = this.active, l = this.layers[li]) {
+    const d = layerPixels(l), p = l.paper;
+    let x0 = this.width, y0 = this.height, x1 = -1, y1 = -1;
+    for (let y = 0, o = 0; y < this.height; y++) {
+      for (let x = 0; x < this.width; x++, o += 4) {
+        const painted = p ? (d[o] !== p[0] || d[o + 1] !== p[1] || d[o + 2] !== p[2] || d[o + 3] !== p[3]) : d[o + 3] > 0;
+        if (painted) {
+          if (x < x0) x0 = x;
+          if (x > x1) x1 = x;
+          if (y < y0) y0 = y;
+          if (y > y1) y1 = y;
+        }
+      }
+    }
+    return x1 < 0 ? null : { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 };
+  }
+
+  /** Transform layer `li` from `srcLayer` by re-rendering held ops (crisp brushes) or shifting/warping pixels (wrap mode). */
+  transformLayer(li, { dx = 0, dy = 0, scaleX = 1, scaleY = 1, rotate = 0, anchor, wrap = false, opacity } = {}, srcLayer = this.layers[li]) {
+    const dst = this.layers[li];
+    const bounds = this.layerBounds(li, srcLayer);
+    const [ax, ay] = Array.isArray(anchor) && anchor.length === 2 ? [+anchor[0], +anchor[1]]
+      : bounds ? [bounds.x + bounds.width / 2, bounds.y + bounds.height / 2] : [this.width / 2, this.height / 2];
+    const rad = (+rotate * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+    const mapPt = ([x, y]) => {
+      const sx = (x - ax) * scaleX, sy = (y - ay) * scaleY;
+      return [ax + sx * cos - sy * sin + dx, ay + sx * sin + sy * cos + dy];
+    };
+    const kSize = Math.max(0.1, Math.sqrt(Math.abs(scaleX * scaleY)));
+
+    if (!wrap && srcLayer.ops?.length) {
+      const fresh = new Uint8ClampedArray(this.width * this.height * 4);
+      if (dst.paper && dst.paper[3] > 0) for (let i = 0; i < fresh.length; i += 4) fresh.set(dst.paper, i);
+      const nextOps = [];
+      const prevActive = this.active;
+      this.layers[li] = { ...dst, ...(opacity != null && { opacity: clamp01(opacity) }), data: fresh, ops: nextOps };
+      this.active = li;
+      try {
+        for (const op of srcLayer.ops) {
+          if (op.type === 'stroke') {
+            const strokes = op.strokes.map((s) => s.map(mapPt));
+            const brush = { ...op.brush, size: op.brush.size * kSize, ...(op.brush.angle != null && { angle: op.brush.angle + rotate }) };
+            strokes.forEach((s, idx) => this.stroke(s, brush, op.color, op.seeds?.[idx]));
+            nextOps.push({ ...op, brush, strokes });
+          } else if (op.type === 'shape') {
+            const poly = shapeGeometry(op.shape, op.args, op.args.points).polygon.map(mapPt);
+            const g = { polygon: poly, outline: [...poly, poly[0]] };
+            const brush = { ...op.brush, size: op.brush.size * kSize };
+            if (op.fill) this.fillPolygon(poly, op.color, brush.opacity, op.erase);
+            if (op.outline) this.stroke(g.outline, brush, op.color, op.seed);
+            nextOps.push({ ...op, shape: 'polygon', args: { points: poly }, brush });
+          } else if (op.type === 'fill') {
+            const [fx, fy] = mapPt([op.x, op.y]).map(Math.round);
+            if (fx >= 0 && fy >= 0 && fx < this.width && fy < this.height) {
+              this.floodFill(fx, fy, op.erase ? this.eraseColor() : op.color, op.tolerance);
+              nextOps.push({ ...op, x: fx, y: fy });
+            }
+          } else if (op.type === 'erase') {
+            const brush = { ...op.brush, size: op.brush.size * kSize };
+            let nextPoly;
+            if (op.shape) {
+              nextPoly = shapeGeometry(op.shape, op.args, op.args.points).polygon.map(mapPt);
+              this.fillPolygon(nextPoly, [0, 0, 0, 0], brush.opacity, true);
+            }
+            const strokes = op.strokes ? op.strokes.map((s) => s.map(mapPt)) : undefined;
+            if (strokes) strokes.forEach((s, idx) => this.stroke(s, brush, [0, 0, 0, 255], op.seeds?.[idx]));
+            nextOps.push({ ...op, brush, ...(nextPoly && { shape: 'polygon', args: { points: nextPoly } }), ...(strokes && { strokes }) });
+          }
+        }
+      } finally {
+        this.active = prevActive;
+      }
+      return;
+    }
+
+    // Pixel-space inverse affine warp (also supports seamless edge wrapping).
+    const src = layerPixels(srcLayer), W = this.width, H = this.height;
+    const out = new Uint8ClampedArray(W * H * 4);
+    const invSx = scaleX ? 1 / scaleX : 0, invSy = scaleY ? 1 / scaleY : 0;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const ux = x - dx - ax, uy = y - dy - ay;
+        let sx = ax + (ux * cos + uy * sin) * invSx;
+        let sy = ay + (-ux * sin + uy * cos) * invSy;
+        if (wrap) {
+          sx = ((Math.round(sx) % W) + W) % W;
+          sy = ((Math.round(sy) % H) + H) % H;
+        } else {
+          sx = Math.round(sx);
+          sy = Math.round(sy);
+          if (sx < 0 || sx >= W || sy < 0 || sy >= H) continue;
+        }
+        const si = (sy * W + sx) * 4, di = (y * W + x) * 4;
+        out[di] = src[si]; out[di + 1] = src[si + 1]; out[di + 2] = src[si + 2]; out[di + 3] = src[si + 3];
+      }
+    }
+    this.layers[li] = { ...dst, ...(opacity != null && { opacity: clamp01(opacity) }), data: out, ops: [] };
   }
 
   undo() {
@@ -303,7 +410,7 @@ export class Canvas {
   }
 
   layerInfo() {
-    return this.layers.map((l, i) => ({ index: i, name: l.name, visible: l.visible, opacity: l.opacity, active: i === this.active }));
+    return this.layers.map((l, i) => ({ index: i, name: l.name, visible: l.visible, opacity: l.opacity, active: i === this.active, ...(l.ops?.length && { ops: l.ops.length }) }));
   }
 
   /** Read one pixel of the given buffer (default: the active layer). */
@@ -346,7 +453,7 @@ export class Canvas {
    * Draw a polyline with a brush. points: [[x,y], ...] in pixel coordinates (centers at .5 offsets are fine).
    * The brush builds one coverage mask for the whole stroke (so overlaps don't darken), then paints, erases or mixes with it.
    */
-  stroke(points, brush, color) {
+  stroke(points, brush, color, seedOverride) {
     if (!Array.isArray(points) || points.length === 0) throw new Error('stroke needs at least one [x, y] point');
     const pts = points.map((p) => {
       const [x, y] = Array.isArray(p) ? p : [p?.x, p?.y];
@@ -361,7 +468,7 @@ export class Canvas {
     const x1 = Math.min(this.width, Math.ceil(Math.max(...pts.map((p) => p[0])) + pad));
     const y1 = Math.min(this.height, Math.ceil(Math.max(...pts.map((p) => p[1])) + pad));
     const segs = pts.length === 1 ? [[pts[0], pts[0]]] : pts.slice(1).map((p, i) => [pts[i], p]);
-    const seed = ++this.strokeCount;
+    const seed = seedOverride ?? ++this.strokeCount;
     if (x1 <= x0 || y1 <= y0) return 0;
     const w = x1 - x0, h = y1 - y0, n = w * h;
     const m = { mask: new Float32Array(n), x0, y0, w, h, segs,
@@ -639,4 +746,22 @@ export class Canvas {
     }
     return out;
   }
+}
+
+/** Rectangle, ellipse or polygon from tool arguments: what to fill and the closed path that traces its edge. */
+export function shapeGeometry(shape, a, poly) {
+  if (shape === 'ellipse') {
+    const { cx, cy, rx, ry } = a;
+    if ([cx, cy, rx, ry].some((v) => !Number.isFinite(+v))) throw new Error('ellipse needs cx, cy, rx, ry');
+    const n = Math.max(24, Math.ceil(Math.PI * (rx + ry) / 2));
+    return { ellipse: [+cx, +cy, +rx, +ry], polygon: Array.from({ length: n }, (_, i) => [+cx + +rx * Math.cos((i / n) * 2 * Math.PI), +cy + +ry * Math.sin((i / n) * 2 * Math.PI)]),
+      outline: Array.from({ length: n + 1 }, (_, i) => [+cx + +rx * Math.cos((i / n) * 2 * Math.PI), +cy + +ry * Math.sin((i / n) * 2 * Math.PI)]) };
+  }
+  if (shape === 'rectangle') {
+    const { x, y, width: w, height: h } = a;
+    if ([x, y, w, h].some((v) => !Number.isFinite(+v))) throw new Error('rectangle needs x, y, width, height');
+    poly = [[+x, +y], [+x + +w, +y], [+x + +w, +y + +h], [+x, +y + +h]];
+  } else if (shape !== 'polygon') throw new Error('shape must be rectangle, ellipse or polygon');
+  if (!Array.isArray(poly) || poly.length < 3) throw new Error('polygon needs at least 3 points');
+  return { polygon: poly, outline: [...poly, poly[0]] };
 }
