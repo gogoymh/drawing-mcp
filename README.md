@@ -4,6 +4,8 @@
 
 **A paint app for AI agents.** Pick a brush, pick a color, paint on real RGBA layers over MCP — and watch it happen live.
 
+[![test](https://github.com/gogoymh/drawing-mcp/actions/workflows/test.yml/badge.svg)](https://github.com/gogoymh/drawing-mcp/actions/workflows/test.yml)
+
 Zero dependencies · Node ≥ 18 · ffmpeg for MP4, img2webp for WebP · Pure JS PNG/APNG/GIF encoders · MIT
 
 </div>
@@ -222,5 +224,7 @@ Recording works anywhere: set `DRAWING_MCP_RECORD=/some/dir` on the server and e
 ```bash
 npm test
 ```
+
+Every push runs the same command on Node 18 and 22 in GitHub Actions ([`test.yml`](.github/workflows/test.yml)).
 
 Logs go to stderr; stdout carries only JSON-RPC.
