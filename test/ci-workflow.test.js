@@ -1,0 +1,23 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+
+test('ci: every push runs npm test on Node 18 and Node 22', () => {
+  const yml = readFileSync(ROOT + '.github/workflows/test.yml', 'utf8');
+  assert.match(yml, /^on: push$/m, 'runs on every push, with no branch filter');
+  assert.match(yml, /^\s+node: \[18, 22\]$/m, 'one job for Node 18 and one for Node 22');
+  assert.match(yml, /^\s+node-version: \$\{\{ matrix\.node \}\}$/m, 'each job installs its own Node');
+  assert.match(yml, /^\s+- run: npm test$/m, 'each job runs npm test');
+  // The tests call these binaries, and a GitHub runner does not promise them.
+  const install = yml.match(/^\s+run: sudo apt-get .*$/m)?.[0] ?? '';
+  for (const pkg of ['ffmpeg', 'webp']) assert.match(install, new RegExp(`\\b${pkg}\\b`), `installs ${pkg}`);
+});
+
+test('ci: npm test names the test files, so it runs the same on Node 18 and Node 22', () => {
+  // Given the folder, Node 22 fails with "Cannot find module" and Node 18 runs the helper files in it as tests.
+  const { scripts } = JSON.parse(readFileSync(ROOT + 'package.json', 'utf8'));
+  assert.equal(scripts.test, 'node --test test/*.test.js');
+});
