@@ -186,7 +186,9 @@ export async function runBench(o) {
   mkdirSync(out, { recursive: true });
   const agents = o.agents || [o.agent];
   const jobs = agents.flatMap((agent) => o.queries.map((query, qi) => ({ agent, label: agentLabel(agent), query, qi })));
-  log(`agent ${agents.map(agentLabel).join(', ')}, ${o.queries.length} queries, ${o.size}px canvas${o.judge ? `, judge ${o.judge}` : ''} -> ${out}`);
+  // One worker per run that may go at once: a run is one agent on one query, so the cap is agents x queries.
+  const workers = Math.max(1, Math.min(o.parallel || 1, jobs.length));
+  log(`agent ${agents.map(agentLabel).join(', ')}, ${o.queries.length} queries, ${jobs.length} runs, ${workers} at a time, ${o.size}px canvas${o.judge ? `, judge ${o.judge}` : ''} -> ${out}`);
   const runs = new Array(jobs.length);
   let next = 0;
   const worker = async () => {
@@ -217,7 +219,7 @@ export async function runBench(o) {
       runs[i] = run;
     }
   };
-  await Promise.all(Array.from({ length: Math.min(o.parallel, o.queries.length) }, worker));
+  await Promise.all(Array.from({ length: workers }, worker));
   const summary = { agent: agents.map(agentLabel).join(', '), agents: agents.map(agentLabel), model: o.model, size: o.size, startedAt,
     ...(o.judge && { judge: agentLabel(o.judge), judgeModel: o.judgeModel }), byAgent: averages(runs), runs };
   if (o.judge) for (const [a, s] of Object.entries(summary.byAgent)) log(`${a}: avg ${s.avgScore ?? '-'}/10 over ${s.judged}/${s.runs} judged`);
@@ -277,6 +279,7 @@ const USAGE = `Usage: node bench/run.js [--agent claude|codex|scripted|"cmd {pro
        [--query "..."]... [--queries file.json|file.txt] [--size 256] [--parallel 1] [--timeout 900] [--out dir]
        [--judge claude|codex|"cmd {image} {query}"] [--judge-model M] [--judge-timeout 180]
 Without --query it runs bench/queries.json. Repeat --agent (or a,b) to compare agents.
+--parallel is how many runs (one agent on one query) go at the same time.
        node bench/run.js --rejudge <results dir> --judge <judge> [--judge-model M] [--parallel 4]
 --judge has a vision model score each final.png against its query (1-10 and a one-line reason).
 --rejudge scores an earlier run's final.png files again (no redraw) and shows the gap to the previous judge.`;
