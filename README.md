@@ -209,7 +209,7 @@ node bench/run.js --agent claude --agent codex --judge claude                # s
 node bench/run.js --rejudge bench/results/<run> --judge codex               # rescore, no redraw
 ```
 
-Each query gets a folder with `timelapse.gif`, `final.png`, `calls.jsonl` (every tool call) and `stats.json` (time, calls, steps, % painted, colors, errors, cost). `index.html` shows them side by side. `--agent scripted` paints a fixed scene with no LLM to check the pipeline. `--parallel N` keeps up to N runs going at once, where a run is one agent on one query, so two agents on one query run side by side with `--parallel 2`.
+Each query gets a folder with `timelapse.gif`, `final.png`, `calls.jsonl` (every tool call) and `stats.json` (time, calls, steps, % painted, colors, errors, cost). `index.html` shows them side by side. `--agent scripted` paints a fixed scene with no LLM to check the pipeline. `--parallel N` keeps up to N runs going at once, where a run is one agent on one query, so two agents on one query run side by side with `--parallel 2`. Agents that share a name, such as `node a.js` and `node b.js`, are numbered in the order given (`node-1`, `node-2`), each with its own folders and average.
 
 **Auto-scoring.** `--judge claude|codex|"cmd {image} {query}"` has a vision model score each `final.png` against its query: 1-10 plus a one-line reason. Scores land in `stats.json` and `results.json`, with `byAgent` holding each agent's average, and `index.html` shows them on every card and in the header. A failed judge leaves `score: null` with `judgeError`.
 
