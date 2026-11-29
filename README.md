@@ -35,7 +35,7 @@ Then just ask: *"Draw me a cat."* The `draw` prompt walks the agent through it.
 
 ## Examples
 
-Ten queries, each painted by Claude through these tools on a 256×256 canvas. The GIF replays the top nine stroke by stroke, in sync. Score is the vision judge's 1-10.
+Ten queries, each painted by Claude through these tools on a 256×256 canvas. The GIF replays the top nine stroke by stroke, in sync, with each query and judge score (1-10) under its tile.
 
 <!-- examples:start -->
 <p align="center"><img src="examples/timelapse.gif" alt="Timelapse of 9 drawings, each painted stroke by stroke by an agent"></p>

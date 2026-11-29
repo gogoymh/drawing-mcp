@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { encodePNG, decodePNG } from '../src/png.js';
 import { timelapseGIF } from '../src/recorder.js';
+import { captionLayout, wrapCaption, readCaption } from '../src/tile-captions.js';
 import { decodeGIF } from './gifdecode.js';
 import { ROOT } from './hard-common.js';
 
@@ -26,7 +27,7 @@ function fakeRun(dir) {
     pics.forEach((d, f) => writeFileSync(join(frames, `0000${f + 1}.png`), encodePNG(SIDE, SIDE, d)));
     writeFileSync(join(dir, name, 'final.png'), encodePNG(SIDE, SIDE, pics.at(-1)));
     writeFileSync(join(dir, name, 'timelapse.gif'), timelapseGIF(SIDE, SIDE, pics.map((d) => () => d)));
-    runs.push({ agent: 'claude', query: `a hard scene number ${q}`, dir: name, ok: true, score: 7, reason: 'ok', seconds: 1, toolCalls: 20, steps: 6, colors: 3 });
+    runs.push({ agent: 'claude', query: `a hard scene number ${q}`, dir: name, ok: true, score: 7 + (q % 3), reason: 'ok', seconds: 1, toolCalls: 20, steps: 6, colors: 3 });
   }
   writeFileSync(join(dir, 'results.json'), JSON.stringify({ size: SIDE, startedAt: 'now', runs }));
 }
@@ -46,13 +47,16 @@ test('hard: one bench/examples.js call rebuilds pictures, per-picture timelapses
     for (const e of meta.examples) assert.ok(decodeGIF(readFileSync(join(out, e.timelapse))).frames.length > 2, e.timelapse);
     assert.equal(meta.timelapse.cell, CELL);
     const gif = decodeGIF(readFileSync(join(out, 'timelapse.gif'))), gap = (gif.width - 3 * CELL) / 4;
-    assert.equal(gif.height, gif.width);
-    assert.ok(Number.isInteger(gap) && gap >= 0);
+    const rowHeight = (gif.height - 4 * gap) / 3, captionHeight = rowHeight - CELL;
+    assert.ok(Number.isInteger(gap) && gap >= 0 && Number.isInteger(captionHeight) && captionHeight > 0);
     // The 1px line at x = 1 survives the shrink to a third of the size (area average, not nearest neighbour).
     const last = gif.frames.at(-1).rgb, at = (x, y) => last[(y * gif.width + x) * 3];
     for (let t = 0; t < 9; t++) {
-      const ox = gap + (t % 3) * (CELL + gap), oy = gap + Math.floor(t / 3) * (CELL + gap);
+      const ox = gap + (t % 3) * (CELL + gap), oy = gap + Math.floor(t / 3) * (rowHeight + gap);
       assert.ok(at(ox, oy + CELL - 2) < 200, `tile ${t} keeps the thin line: ${at(ox, oy + CELL - 2)}`);
+      const lines = readCaption(gif.frames[0].rgb, gif.width, ox, oy + CELL, CELL, captionHeight);
+      assert.deepEqual(lines.slice(0, -1).filter(Boolean), wrapCaption(meta.examples[t].query, captionLayout(CELL).columns));
+      assert.equal(lines.at(-1), `${meta.examples[t].score}/10`);
     }
     assert.equal(decodePNG(readFileSync(join(out, meta.examples[0].image))).width, SIDE);
     const md = readFileSync(readme, 'utf8');

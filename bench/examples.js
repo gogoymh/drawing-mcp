@@ -55,7 +55,10 @@ export function buildTimelapse(runDir, runs, examples, outPath, { max = 9, ...op
   const picked = [...withFrames].sort((a, b) => score(b) - score(a) || a.i - b.i).slice(0, max).sort((a, b) => a.i - b.i);
   const clips = picked.map(({ i, files }) => {
     const dir = join(runDir, runs[i].dir, 'frames'), last = decodePNG(readFileSync(join(dir, files[files.length - 1])));
-    return { width: last.width, height: last.height, frames: files.map((f) => () => decodePNG(readFileSync(join(dir, f))).data) };
+    return {
+      width: last.width, height: last.height, query: examples[i].query, score: examples[i].score,
+      frames: files.map((f) => () => decodePNG(readFileSync(join(dir, f))).data),
+    };
   });
   const gif = tiledTimelapseGIF(clips, opts);
   writeFileSync(outPath, gif);
