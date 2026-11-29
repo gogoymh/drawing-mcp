@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { deflateSync, inflateSync } from 'node:zlib';
 import { encodePNG } from './png.js';
 import { encodeGIF } from './gif.js';
+import { tileCaptions } from './tile-captions.js';
 
 const MAX_KEPT = 600;
 /** Longest side of the frames kept in memory: the timelapse GIF never shows more, so a 2K canvas costs what a 512px one does. */
@@ -119,14 +120,16 @@ export function timelapseGIF(width, height, frames, { maxFrames = 150, duration 
 
 /**
  * Tile several timelapses into one GIF grid that plays in sync: every tile starts blank and finishes on the same frame.
- * @param {Array<{ width: number, height: number, frames: Array<() => ArrayLike<number>> }>} clips RGBA getters per tile, oldest first
+ * @param {Array<{ width: number, height: number, frames: Array<() => ArrayLike<number>>, query?: string, score?: number | null }>} clips RGBA getters per tile, oldest first
  * @param {{ cols?: number, cell?: number, gap?: number, steps?: number, duration?: number, hold?: number, background?: number[] }} [opts]
  *   cell: tile side in px; gap: border between and around tiles; steps: frames in the shared timeline
  */
 export function tiledTimelapseGIF(clips, { cols = 3, cell = 256, gap = 6, steps = 60, duration = 7000, hold = 2500, background = [255, 255, 255, 255] } = {}) {
   if (!clips.length) throw new Error('tiledTimelapseGIF needs at least one clip');
   const rows = Math.ceil(clips.length / cols);
-  const W = cols * cell + (cols + 1) * gap, H = rows * cell + (rows + 1) * gap;
+  const captions = tileCaptions(clips, cell);
+  const rowHeight = cell + captions.height;
+  const W = cols * cell + (cols + 1) * gap, H = rows * rowHeight + (rows + 1) * gap;
   const T = Math.max(2, Math.min(steps, Math.max(...clips.map((c) => c.frames.length))));
   const cache = clips.map(() => ({ i: -1, px: null }));
   const tile = (ci, t) => { // frame of clip ci at timeline step t, resized to the cell (memoized: neighbours often share a frame)
@@ -134,11 +137,18 @@ export function tiledTimelapseGIF(clips, { cols = 3, cell = 256, gap = 6, steps 
     if (m.i !== i) { m.i = i; m.px = resize(c.frames[i](), c.width, c.height, cell, cell); }
     return m.px;
   };
+  const base = new Uint8ClampedArray(W * H * 4);
+  for (let p = 0; p < W * H; p++) base.set(background, p * 4);
+  clips.forEach((_, ci) => {
+    const strip = captions.strips[ci];
+    if (!strip) return;
+    const ox = gap + (ci % cols) * (cell + gap), oy = gap + Math.floor(ci / cols) * (rowHeight + gap) + cell;
+    for (let y = 0; y < captions.height; y++) base.set(strip.subarray(y * cell * 4, (y + 1) * cell * 4), ((oy + y) * W + ox) * 4);
+  });
   const frame = (t) => {
-    const out = new Uint8ClampedArray(W * H * 4);
-    for (let p = 0; p < W * H; p++) out.set(background, p * 4);
+    const out = base.slice();
     clips.forEach((_, ci) => {
-      const px = tile(ci, t), ox = gap + (ci % cols) * (cell + gap), oy = gap + Math.floor(ci / cols) * (cell + gap);
+      const px = tile(ci, t), ox = gap + (ci % cols) * (cell + gap), oy = gap + Math.floor(ci / cols) * (rowHeight + gap);
       for (let y = 0; y < cell; y++) out.set(px.subarray(y * cell * 4, (y + 1) * cell * 4), ((oy + y) * W + ox) * 4);
     });
     return out;
