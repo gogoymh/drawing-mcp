@@ -56,11 +56,11 @@ export function encodePNG(width, height, rgba, level = 6) {
   ]);
 }
 
-/** Encode a looping APNG, with one full RGBA frame per 1/fps seconds. */
-export function encodeAPNG(width, height, frames, fps) {
+/** Encode a looping APNG, with one full RGBA frame per 1/fps seconds (loops = 0 means forever). */
+export function encodeAPNG(width, height, frames, fps, loops = 0) {
   const control = Buffer.alloc(8);
   control.writeUInt32BE(frames.length, 0);
-  // Zero plays means loop forever.
+  control.writeUInt32BE(loops, 4);
   const parts = [SIGNATURE, imageHeader(width, height), chunk('acTL', control)];
   let seq = 0;
   for (const getPixels of frames) {

@@ -3,4 +3,5 @@ node_modules/
 !assets/*.png
 !examples/*.png
 !examples/hard/*.png
+!examples/emoticon/*.png
 bench/results/

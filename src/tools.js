@@ -1,10 +1,12 @@
 // MCP tool definitions and handlers for the drawing board.
 import { writeFileSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { Canvas, BRUSHES, BRUSH_GROUPS, PALETTE, MAX_SIDE, parseColor, layerPixels, shapeGeometry } from './canvas.js';
+import * as canvasMod from './canvas.js';
+import { Canvas, BRUSHES, BRUSH_GROUPS, PALETTE, MAX_SIDE, parseColor, layerPixels } from './canvas.js';
 import { encodeAPNG, encodePNG } from './png.js';
 import { Recorder, resize } from './recorder.js';
 import { writeMP4 } from './video.js';
+import { writeWebP } from './webp.js';
 
 const point = { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '[x, y] in pixels, origin top-left' };
 const points = { type: 'array', items: point };
@@ -86,10 +88,14 @@ export const TOOLS = [
   },
   {
     name: 'save_animation',
-    description: 'Save all drawn animation frames as a looping animated PNG (APNG) at the configured FPS, preserving RGBA pixels.',
+    description: 'Save all drawn animation frames at the configured FPS, preserving RGBA pixels and transparent backgrounds: .webp writes an animated WebP (ready for KakaoTalk emoticons and stickers; needs img2webp), and .png writes a looping APNG.',
     inputSchema: {
       type: 'object',
-      properties: { path: { type: 'string', description: 'Output file path, e.g. animation.png' } },
+      properties: {
+        path: { type: 'string', description: 'Output file path, e.g. animation.png or emoticon.webp' },
+        loops: { type: 'integer', minimum: 0, maximum: 20, default: 0, description: 'Loop count: 0 loops forever, 1-20 plays that many times (e.g. 4 for KakaoTalk Studio)' },
+        quality: { type: 'integer', minimum: 1, maximum: 100, default: 85, description: 'WebP compression quality 1-100 (100 is lossless; ignored for APNG)' },
+      },
       required: ['path'],
     },
   },
@@ -581,15 +587,7 @@ export class DrawingBoard {
       case 'select_frame': return this.selectFrame(a);
       case 'next_frame': return this.nextFrame(a);
       case 'save_frames': return this.saveFrames(a.directory);
-      case 'save_animation': {
-        if (!a.path) throw new Error('path is required');
-        const out = resolve(String(a.path));
-        const png = this.animationPNG();
-        const { frameCount, fps } = this.animationInfo();
-        mkdirSync(dirname(out), { recursive: true });
-        writeFileSync(out, png);
-        return text(`Saved a looping APNG with ${frameCount} frames at ${fps} fps to ${out}`);
-      }
+      case 'save_animation': return this.saveAnimation(a);
       case 'save_video': return this.saveVideo(a);
       case 'get_palette':
         return text(JSON.stringify({
@@ -612,7 +610,7 @@ export class DrawingBoard {
         c.snapshot();
         const seeds = clean.map(() => ++c.strokeCount);
         clean.forEach((s, k) => { c.stroke(s, this.brush, this.color, seeds[k]); this.recorder.frame(c); });
-        c.pushOp({ type: 'stroke', brushName: this.brushName, brush: { ...this.brush }, color: [...this.color], strokes: clean, seeds });
+        pushLayerOp(c, { type: 'stroke', brushName: this.brushName, brush: { ...this.brush }, color: [...this.color], strokes: clean, seeds });
         return text(`Drew ${clean.length} stroke(s) with ${this.brushName}.`);
       }
       case 'draw_shape': return this.drawShape(a);
@@ -621,7 +619,7 @@ export class DrawingBoard {
         const erase = !!this.brush.erase;
         c.snapshot();
         const n = c.floodFill(a.x, a.y, erase ? c.eraseColor() : this.color, a.tolerance ?? 0);
-        c.pushOp({ type: 'fill', x: Math.floor(a.x), y: Math.floor(a.y), tolerance: a.tolerance ?? 0, color: [...this.color], erase });
+        pushLayerOp(c, { type: 'fill', x: Math.floor(a.x), y: Math.floor(a.y), tolerance: a.tolerance ?? 0, color: [...this.color], erase });
         return text(`Filled ${n} pixel(s).`);
       }
       case 'erase': return this.erase(a);
@@ -808,7 +806,7 @@ export class DrawingBoard {
   getLayer({ layer, frame } = {}) {
     const c = this.frameCanvas(frame);
     const li = layer == null && c === this.canvas ? c.active : c.layerIndex(layer ?? 0);
-    const l = c.layers[li], bounds = c.layerBounds(li, l), ops = (l.ops || []).map(compactOp);
+    const l = c.layers[li], bounds = getLayerBounds(c, li, l), ops = (l.ops || []).map(compactOp);
     return text(JSON.stringify({
       ...(this.animation && { frame: frame ?? this.animation.frame }),
       index: li, name: l.name, visible: l.visible, opacity: l.opacity, bounds, opCount: ops.length, ops,
@@ -861,13 +859,13 @@ export class DrawingBoard {
         const si = sc.layerIndex(u.fromLayer ?? u.layer ?? c.layers[li].name);
         srcLayer = sc.layers[si];
       }
-      c.transformLayer(li, u, srcLayer);
+      runTransformLayer(c, li, u, srcLayer);
       names.push(c.layers[li].name);
     }
     return text(`Transformed layer(s) ${names.map((n) => `"${n}"`).join(', ')}. ${this.status()}`);
   }
 
-  animationPNG(maxSide = 0) {
+  animationPNG(maxSide = 0, loops = 0) {
     const { frames, blank, fps } = this.requireAnimation();
     const w = blank.width, h = blank.height;
     const k = maxSide > 0 && Math.max(w, h) > maxSide ? maxSide / Math.max(w, h) : 1;
@@ -875,7 +873,25 @@ export class DrawingBoard {
     return encodeAPNG(W, H, frames.map((frame) => () => {
       const px = (frame ?? blank).composite();
       return k < 1 ? resize(px, w, h, W, H) : px;
-    }), fps);
+    }), fps, loops);
+  }
+
+  async saveAnimation(a) {
+    const { frames, blank, fps } = this.requireAnimation();
+    if (!a.path) throw new Error('path is required');
+    const out = resolve(String(a.path));
+    const loops = a.loops ?? 0, quality = a.quality ?? 85;
+    if (!Number.isInteger(loops) || loops < 0 || loops > 20) throw new Error('loops must be a whole number from 0 to 20');
+    if (!Number.isInteger(quality) || quality < 1 || quality > 100) throw new Error('quality must be a whole number from 1 to 100');
+    mkdirSync(dirname(out), { recursive: true });
+    if (/\.webp$/i.test(out)) {
+      const w = await writeWebP(out, { width: blank.width, height: blank.height, fps, loops, quality, log: this.log,
+        frames: frames.map((f) => () => (f ?? blank).composite()) });
+      return text(`Saved a ${w.width}x${w.height} animated WebP with ${w.frames} frames at ${fps} fps (${+w.seconds.toFixed(2)} s, ${(w.bytes / 1024).toFixed(1)} KB, loops=${w.loops}) to ${out}`);
+    }
+    const png = this.animationPNG(0, loops);
+    writeFileSync(out, png);
+    return text(`Saved a looping APNG with ${frames.length} frames at ${fps} fps to ${out}`);
   }
 
   async saveVideo(a) {
@@ -924,7 +940,7 @@ export class DrawingBoard {
     const args = a.shape === 'ellipse' ? { cx: +a.cx, cy: +a.cy, rx: +a.rx, ry: +a.ry }
       : a.shape === 'rectangle' ? { x: +a.x, y: +a.y, width: +a.width, height: +a.height }
       : { points: g.polygon.map(([x, y]) => [+x, +y]) };
-    c.pushOp({ type: 'shape', shape: a.shape, args, fill, outline, brushName: this.brushName, brush: { ...this.brush }, color: [...this.color], erase, ...(seed != null && { seed }) });
+    pushLayerOp(c, { type: 'shape', shape: a.shape, args, fill, outline, brushName: this.brushName, brush: { ...this.brush }, color: [...this.color], erase, ...(seed != null && { seed }) });
     return text(`${erase ? 'Erased' : 'Drew'} ${a.shape}.`);
   }
 
@@ -940,7 +956,7 @@ export class DrawingBoard {
     const cleanList = list ? list.map((s) => s.map((p) => (Array.isArray(p) ? [+p[0], +p[1]] : [+p.x, +p.y]))) : null;
     const li = c.layerIndex(a.layer), before = c.layers[li].data;
     c.onLayer(li, () => {
-      if (a.all) { c.clearLayer(); this.recorder.frame(c); }
+      if (a.all) { c.clearLayer(); c.layers[li] = { ...c.layers[li], ops: [] }; this.recorder.frame(c); }
       if (g) { fillShape(c, g, [0, 0, 0, 0], brush.opacity, true); this.recorder.frame(c); }
       const seeds = cleanList ? cleanList.map(() => ++c.strokeCount) : undefined;
       if (cleanList) cleanList.forEach((s, k) => { c.stroke(s, brush, [0, 0, 0, 255], seeds[k]); this.recorder.frame(c); });
@@ -948,7 +964,7 @@ export class DrawingBoard {
         const args = !g ? undefined : a.shape === 'ellipse' ? { cx: +a.cx, cy: +a.cy, rx: +a.rx, ry: +a.ry }
           : a.shape === 'rectangle' ? { x: +a.x, y: +a.y, width: +a.width, height: +a.height }
           : { points: g.polygon.map(([x, y]) => [+x, +y]) };
-        c.pushOp({ type: 'erase', eraser: name, brush: { ...brush }, ...(g && { shape: a.shape, args }), ...(cleanList && { strokes: cleanList, seeds }) }, li);
+        pushLayerOp(c, { type: 'erase', eraser: name, brush: { ...brush }, ...(g && { shape: a.shape, args }), ...(cleanList && { strokes: cleanList, seeds }) }, li);
       }
     });
     const after = c.layers[li].data;
@@ -1012,4 +1028,72 @@ function summarizeLayerOps(layer, fromFrame) {
 function fillShape(c, g, color, opacity, erase) {
   if (g.ellipse) c.fillEllipse(...g.ellipse, color, opacity, erase);
   else c.fillPolygon(g.polygon, color, opacity, erase);
+}
+
+function localShapeGeometry(shape, a, poly) {
+  if (shape === 'ellipse') {
+    const { cx, cy, rx, ry } = a;
+    if ([cx, cy, rx, ry].some((v) => !Number.isFinite(+v))) throw new Error('ellipse needs cx, cy, rx, ry');
+    const n = Math.max(24, Math.ceil(Math.PI * (+rx + +ry) / 2));
+    return { ellipse: [+cx, +cy, +rx, +ry], polygon: Array.from({ length: n }, (_, i) => [+cx + +rx * Math.cos((i / n) * 2 * Math.PI), +cy + +ry * Math.sin((i / n) * 2 * Math.PI)]),
+      outline: Array.from({ length: n + 1 }, (_, i) => [+cx + +rx * Math.cos((i / n) * 2 * Math.PI), +cy + +ry * Math.sin((i / n) * 2 * Math.PI)]) };
+  }
+  if (shape === 'rectangle') {
+    const { x, y, width: w, height: h } = a;
+    if ([x, y, w, h].some((v) => !Number.isFinite(+v))) throw new Error('rectangle needs x, y, width, height');
+    poly = [[+x, +y], [+x + +w, +y], [+x + +w, +y + +h], [+x, +y + +h]];
+  } else if (shape !== 'polygon') throw new Error('shape must be rectangle, ellipse or polygon');
+  if (!Array.isArray(poly) || poly.length < 3) throw new Error('polygon needs at least 3 points');
+  return { polygon: poly, outline: [...poly, poly[0]] };
+}
+
+const shapeGeometry = canvasMod.shapeGeometry || localShapeGeometry;
+
+function pushLayerOp(c, op, li = c.active) {
+  if (typeof c.pushOp === 'function') return c.pushOp(op, li);
+  const l = c.layers[li];
+  c.layers[li] = { ...l, ops: [...(l.ops || []), op] };
+}
+
+function getLayerBounds(c, li = c.active, l = c.layers[li]) {
+  if (typeof c.layerBounds === 'function') return c.layerBounds(li, l);
+  const d = layerPixels(l), p = l.paper;
+  let x0 = c.width, y0 = c.height, x1 = -1, y1 = -1;
+  for (let y = 0, o = 0; y < c.height; y++) {
+    for (let x = 0; x < c.width; x++, o += 4) {
+      const painted = p ? (d[o] !== p[0] || d[o + 1] !== p[1] || d[o + 2] !== p[2] || d[o + 3] !== p[3]) : d[o + 3] > 0;
+      if (painted) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+  }
+  return x1 < 0 ? null : { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 };
+}
+
+function runTransformLayer(c, li, u = {}, srcLayer = c.layers[li]) {
+  if (typeof c.transformLayer === 'function') return c.transformLayer(li, u, srcLayer);
+  const { dx = 0, dy = 0, scaleX = 1, scaleY = 1, rotate = 0, anchor, wrap = false, opacity } = u;
+  const dst = c.layers[li];
+  const bounds = getLayerBounds(c, li, srcLayer);
+  const [ax, ay] = Array.isArray(anchor) && anchor.length === 2 ? [+anchor[0], +anchor[1]]
+    : bounds ? [bounds.x + bounds.width / 2, bounds.y + bounds.height / 2] : [c.width / 2, c.height / 2];
+  const rad = (+rotate * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+  const src = layerPixels(srcLayer), W = c.width, H = c.height;
+  const out = new Uint8ClampedArray(W * H * 4);
+  const invSx = scaleX ? 1 / scaleX : 0, invSy = scaleY ? 1 / scaleY : 0;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const ux = x - dx - ax, uy = y - dy - ay;
+      let sx = ax + (ux * cos + uy * sin) * invSx;
+      let sy = ay + (-ux * sin + uy * cos) * invSy;
+      if (wrap) {
+        sx = ((Math.round(sx) % W) + W) % W;
+        sy = ((Math.round(sy) % H) + H) % H;
+      } else {
+        sx = Math.round(sx); sy = Math.round(sy);
+        if (sx < 0 || sx >= W || sy < 0 || sy >= H) continue;
+      }
+      const si = (sy * W + sx) * 4, di = (y * W + x) * 4;
+      out[di] = src[si]; out[di + 1] = src[si + 1]; out[di + 2] = src[si + 2]; out[di + 3] = src[si + 3];
+    }
+  }
+  c.layers[li] = { ...dst, ...(opacity != null && { opacity: Math.max(0, Math.min(1, +opacity)) }), data: out, ops: [] };
 }
