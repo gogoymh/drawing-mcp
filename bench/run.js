@@ -14,6 +14,7 @@ import { decodePNG } from '../src/png.js';
 import { timelapseGIF } from '../src/recorder.js';
 import { agentCommand, drawPrompt, mcpConfig } from './agents.js';
 import { judgeImage, averages, agreement } from './judge.js';
+import { killAfter } from './child.js';
 
 const log = (m) => process.stderr.write(`[bench] ${m}\n`);
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -62,9 +63,9 @@ function runAgent({ cmd, args }, { cwd, timeoutSec }) {
     const child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { out += d; });
-    const timer = setTimeout(() => { timedOut = true; child.kill('SIGTERM'); }, timeoutSec * 1000);
-    child.on('error', (err) => { clearTimeout(timer); done({ code: -1, out: `${out}\n${err.message}`, ms: Date.now() - started, timedOut }); });
-    child.on('close', (code) => { clearTimeout(timer); done({ code, out, ms: Date.now() - started, timedOut }); });
+    const cancel = killAfter(child, timeoutSec * 1000, () => { timedOut = true; });
+    child.on('error', (err) => { cancel(); done({ code: -1, out: `${out}\n${err.message}`, ms: Date.now() - started, timedOut }); });
+    child.on('close', (code) => { cancel(); done({ code, out, ms: Date.now() - started, timedOut }); });
   });
 }
 
@@ -209,7 +210,7 @@ export async function runBench(o) {
         verdict = await judgeImage(o.judge, { image: join(dir, 'final.png'), query, model: o.judgeModel, cwd: dir, timeoutSec: o.judgeTimeout });
         log(`[${name}] judge: ${verdict.score != null ? `${verdict.score}/10 ${verdict.reason}` : verdict.judgeError}`);
       } else if (o.judge) verdict = { score: null, judgeError: 'no final.png to judge' };
-      const run = { agent: label, query, dir: name, ok: res.code === 0 && !!stats.gif, exitCode: res.code, timedOut: res.timedOut,
+      const run = { agent: label, query, dir: name, ok: res.code === 0 && !res.timedOut && !!stats.gif, exitCode: res.code, timedOut: res.timedOut,
         seconds: Math.round(res.ms / 100) / 10, ...(costUsd != null && { costUsd }), ...stats, ...verdict };
       writeFileSync(join(dir, 'stats.json'), JSON.stringify(run, null, 2));
       log(`[${name}] ${run.ok ? 'done' : 'failed'} in ${run.seconds}s: ${run.toolCalls} calls, ${run.steps ?? 0} steps, ${run.coverage ?? 0}% painted`);
@@ -280,21 +281,29 @@ Without --query it runs bench/queries.json. Repeat --agent (or a,b) to compare a
 --judge has a vision model score each final.png against its query (1-10 and a one-line reason).
 --rejudge scores an earlier run's final.png files again (no redraw) and shows the gap to the previous judge.`;
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+/** Run the command line and return its exit code. */
+async function main(argv) {
   try {
-    const o = parseArgs(process.argv.slice(2));
-    if (o.help) { console.log(USAGE); process.exit(0); }
+    const o = parseArgs(argv);
+    if (o.help) { console.log(USAGE); return 0; }
     if (o.rejudge) {
       const { out, runs } = await rejudgeBench(o);
       console.log(join(out, 'index.html'));
-      process.exit(runs.some((r) => typeof r.score === 'number') ? 0 : 1);
+      return runs.some((r) => typeof r.score === 'number') ? 0 : 1;
     }
     const { out, runs } = await runBench(o);
     console.log(join(out, 'index.html'));
-    process.exit(runs.some((r) => r.ok) ? 0 : 1);
+    return runs.some((r) => r.ok) ? 0 : 1;
   } catch (err) {
     log(err.message);
     console.error(USAGE);
-    process.exit(2);
+    return 2;
   }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  // Not process.exit(): on Node 26 it can deadlock (V8's background compiler waits for a GC on the main thread, which
+  // is waiting to join that worker). Setting the code also lets piped output drain before the process ends.
+  process.exitCode = await main(process.argv.slice(2));
+  log(`exit ${process.exitCode}`);
 }
