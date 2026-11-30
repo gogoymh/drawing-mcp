@@ -113,20 +113,19 @@ function createPainter() {
     await call('add_layer', { name: 'fx' });
   }
 
+  /** Fill an enclosed contour with a soft paint wash + brush outline, plus white outer sticker halo on `sticker`. */
+  async function paintRegion(pts, fillCol, targetLayer) {
+    await call('draw_gradient', { type: 'linear', from: fillCol, to: fillCol, shape: 'polygon', points: pts, layer: targetLayer });
+  }
+
   /** Draw a polygon with a white outer sticker halo on `sticker`, plus fill and cocoa outline on `targetLayer`. */
   async function stickerPoly(pts, fillCol, { targetLayer = 'body', lineSize = 5.5, halo = 15, outline = true } = {}) {
-    await layer('sticker');
-    await color(WHITE);
-    await brush('pen', { size: lineSize + halo, hardness: 0.95, opacity: 1 });
-    await call('draw_shape', { shape: 'polygon', points: pts, fill: true, outline: true });
+    await paintRegion(pts, WHITE, 'sticker');
+    await call('stroke', { points: [...pts, pts[0]], brush: 'pen', size: lineSize + halo, hardness: 0.95, opacity: 1, color: WHITE, layer: 'sticker' });
 
-    await layer(targetLayer);
-    await color(fillCol);
-    await call('draw_shape', { shape: 'polygon', points: pts, fill: true, outline: false });
+    await paintRegion(pts, fillCol, targetLayer);
     if (outline) {
-      await color(LINE);
-      await brush('pen', { size: lineSize, hardness: 0.92, opacity: 1 });
-      await call('stroke', { points: [...pts, pts[0]] });
+      await call('stroke', { points: [...pts, pts[0]], brush: 'pen', size: lineSize, hardness: 0.92, opacity: 1, color: LINE, layer: targetLayer });
     }
   }
 
@@ -147,9 +146,11 @@ function createPainter() {
   /** Draw Mochi Cat's chubby body, tail, ears, head, tabby stripes, and rosy cheeks. */
   async function drawMochiBase({ bx, by, brx, bry, hx, hy, hrx, hry, tilt = 0, earFlop = 0, tailPts, shadowY = 314, shadowRx = 72, shadowAlpha = 0.2 }) {
     // Soft translucent ground shadow (keeps alpha smooth for light/dark chatrooms).
-    await layer('sticker');
-    await color(rgba([90, 75, 85], shadowAlpha));
-    await call('draw_shape', { shape: 'ellipse', cx: bx, cy: shadowY, rx: shadowRx, ry: Math.max(8, shadowRx * 0.2) });
+    await call('draw_gradient', {
+      type: 'radial', cx: bx, cy: shadowY, r: shadowRx,
+      from: rgba([90, 75, 85], shadowAlpha), to: rgba([90, 75, 85], shadowAlpha),
+      shape: 'ellipse', rx: shadowRx, ry: Math.max(8, shadowRx * 0.2), layer: 'sticker',
+    });
 
     // Wagging tail behind body: white sticker halo -> cocoa line -> caramel core.
     if (tailPts) {
@@ -188,16 +189,15 @@ function createPainter() {
     await color(PINK);
     for (const s of [-1, 1]) {
       const inner = earPts(hx, hy + 5, s, hrx * 0.78, hry * 0.76, tilt, s * earFlop * 0.8).map(([x, y]) => [hx * 0.22 + x * 0.78, hy * 0.22 + y * 0.78]);
-      await call('draw_shape', { shape: 'polygon', points: inner });
+      await paintRegion(inner, PINK, 'body');
     }
 
     // Plump mochi head overlapping body neck seamlessly.
     const headPoly = ovalPts(hx, hy, hrx, hry, tilt, 40);
     await stickerPoly(headPoly, CREAM);
     // Erase neck seam inside head with cream fill so head & torso look smoothly connected.
+    await paintRegion(ovalPts(hx, hy + hry * 0.22, hrx * 0.86, hry * 0.74, tilt, 28), CREAM, 'body');
     await layer('body');
-    await color(CREAM);
-    await call('draw_shape', { shape: 'polygon', points: ovalPts(hx, hy + hry * 0.22, hrx * 0.86, hry * 0.74, tilt, 28) });
 
     // Cute caramel forehead tabby stripes.
     await color(PATCH);
@@ -225,7 +225,7 @@ function createPainter() {
     await call('stroke', { strokes: [[[cL[0] - 4, cL[1] - 3]], [[cR[0] + 4, cR[1] - 3]]] });
   }
 
-  return { board, call, brush, color, layer, initFrameLayers, stickerPoly, stickerStrokes, drawMochiBase };
+  return { board, call, brush, color, layer, paintRegion, initFrameLayers, stickerPoly, stickerStrokes, drawMochiBase };
 }
 
 /** Sample 1: Joyful cheering jump ("신남 / 만세!") */
@@ -290,10 +290,8 @@ async function paintCheer(p, t) {
     ...arcPts(mx, my, 16, 17, 0, Math.PI, 16, sway),
     rot(mx, my, -16, 0, sway),
   ];
-  await color([168, 56, 75, 255]);
-  await call('draw_shape', { shape: 'polygon', points: mouthPts });
-  await color(PINK);
-  await call('draw_shape', { shape: 'polygon', points: arcPts(mx, my + 8, 11, 8, Math.PI, TAU, 12, sway).concat(arcPts(mx, my + 5, 12, 11, 0.15, Math.PI - 0.15, 12, sway)) });
+  await p.paintRegion(mouthPts, [168, 56, 75, 255], 'face');
+  await p.paintRegion(arcPts(mx, my + 8, 11, 8, Math.PI, TAU, 12, sway).concat(arcPts(mx, my + 5, 12, 11, 0.15, Math.PI - 0.15, 12, sway)), PINK, 'face');
   await color(LINE);
   await brush('pen', { size: 4.8, hardness: 0.92 });
   const lipL = arcPts(mx - 8, my - 2, 8, 5, 0, Math.PI, 10, sway);
@@ -358,20 +356,17 @@ async function paintHeart(p, t) {
   for (const side of [-1, 1]) {
     const ex = hx + side * 31, ey = hy + 3;
     const eyePos = rot(hx, hy, side * 31, 3, tilt);
-    await color(LINE);
-    await call('draw_shape', { shape: 'ellipse', cx: eyePos[0], cy: eyePos[1], rx: 11.5, ry: 13 });
+    await call('draw_gradient', { type: 'radial', cx: eyePos[0], cy: eyePos[1], r: 13, from: LINE, to: LINE, shape: 'ellipse', rx: 11.5, ry: 13, layer: 'face' });
     const glintMain = [eyePos[0] - 3.5, eyePos[1] - 4 + Math.sin(TAU * 2 * t) * 1];
     const glintSub = [eyePos[0] + 4, eyePos[1] + 4.5];
-    await color(WHITE);
-    await call('draw_shape', { shape: 'ellipse', cx: glintMain[0], cy: glintMain[1], rx: 4.5, ry: 4.5 });
-    await call('draw_shape', { shape: 'ellipse', cx: glintSub[0], cy: glintSub[1], rx: 2.3, ry: 2.3 });
+    await call('stroke', { points: [glintMain], brush: 'pen', size: 9, color: WHITE, layer: 'face' });
+    await call('stroke', { points: [glintSub], brush: 'pen', size: 4.6, color: WHITE, layer: 'face' });
     void ex; void ey;
   }
 
   // Cute `ω` smiling cat mouth & berry nose.
   const nose = rot(hx, hy, 0, 13, tilt);
-  await color([217, 107, 120, 255]);
-  await call('draw_shape', { shape: 'ellipse', cx: nose[0], cy: nose[1], rx: 5, ry: 3.8 });
+  await call('draw_gradient', { type: 'radial', cx: nose[0], cy: nose[1], r: 5, from: [217, 107, 120, 255], to: [217, 107, 120, 255], shape: 'ellipse', rx: 5, ry: 3.8, layer: 'face' });
   await color(LINE);
   await brush('pen', { size: 4.6, hardness: 0.92 });
   await call('stroke', {
@@ -462,8 +457,7 @@ async function paintSleepy(p, t) {
   await call('stroke', { strokes: [eyeL, eyeR] });
 
   const nose = rot(hx, hy, 0, 17, tilt);
-  await color([217, 107, 120, 255]);
-  await call('draw_shape', { shape: 'ellipse', cx: nose[0], cy: nose[1], rx: 4.5, ry: 3.4 });
+  await call('draw_gradient', { type: 'radial', cx: nose[0], cy: nose[1], r: 5, from: [217, 107, 120, 255], to: [217, 107, 120, 255], shape: 'ellipse', rx: 4.5, ry: 3.4, layer: 'face' });
   await color(LINE);
   await brush('pen', { size: 4.4, hardness: 0.92 });
   await call('stroke', {
@@ -473,19 +467,16 @@ async function paintSleepy(p, t) {
     ],
   });
 
-  // Expanding & shrinking translucent sky-blue sleep bubble (코풍선) attached near the nose!
+  // Expanding & shrinking translucent sky-blue sleep bubble attached near the nose!
   const bubbleScale = 0.5 - 0.5 * breath; // 0 -> 1 -> 0 smoothly over the breath
   const br = 13 + 13 * bubbleScale;
   const bcx = nose[0] + 12 + br * 0.78, bcy = nose[1] - 4 - br * 0.42;
   const bPoly = ovalPts(bcx, bcy, br, br * 0.94, 0, 28);
-  await layer('sticker');
-  await color(WHITE);
-  await brush('pen', { size: 14, hardness: 0.95 });
-  await call('draw_shape', { shape: 'polygon', points: bPoly, fill: true, outline: true });
+  await p.paintRegion(bPoly, WHITE, 'sticker');
+  await call('stroke', { points: [...bPoly, bPoly[0]], brush: 'pen', size: 14, hardness: 0.95, color: WHITE, layer: 'sticker' });
 
+  await p.paintRegion(bPoly, [188, 232, 255, 225], 'fx');
   await layer('fx');
-  await color([188, 232, 255, 225]);
-  await call('draw_shape', { shape: 'polygon', points: bPoly, fill: true, outline: false });
   await color([78, 134, 192, 255]);
   await brush('pen', { size: 4.2, hardness: 0.92 });
   await call('stroke', { points: [...bPoly, bPoly[0]] });

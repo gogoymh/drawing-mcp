@@ -46,13 +46,15 @@ const BUBBLES = Array.from({ length: 14 }, () => ({ x: rnd() * W, y: rnd() * H, 
 
 /** Static backdrop on frame 1: deep water gradient, light shafts from the surface, dark corners. */
 async function backdrop() {
-  const stops = [[0, [14, 78, 118]], [0.35, [6, 34, 66]], [0.7, [3, 13, 32]], [1, [1, 4, 12]]];
-  const at = (y) => { let i = 0; while (stops[i + 1][0] < y) i++; const [a, ca] = stops[i], [b, cb] = stops[i + 1]; return mix(ca, cb, (y - a) / (b - a)); };
-  const bands = 96;
-  for (let i = 0; i < bands; i++) {
-    await color(rgba(at((i + 0.5) / bands), 1));
-    await call('draw_shape', { shape: 'rectangle', x: 0, y: Math.floor((i * H) / bands), width: W, height: Math.ceil(H / bands) + 1 });
-  }
+  await call('draw_gradient', {
+    type: 'linear', x0: 0, y0: 0, x1: 0, y1: H,
+    stops: [
+      { offset: 0, color: [14, 78, 118, 255] },
+      { offset: 0.35, color: [6, 34, 66, 255] },
+      { offset: 0.7, color: [3, 13, 32, 255] },
+      { offset: 1, color: [1, 4, 12, 255] },
+    ],
+  });
   await call('add_layer', { name: 'light' });
   for (const [x, top, spread, a] of [[0.22, 0.05, 0.16, 0.05], [0.48, 0.1, 0.22, 0.06], [0.7, 0.04, 0.13, 0.045], [0.9, 0.08, 0.18, 0.035]]) {
     for (let k = 0; k < 3; k++) { // three nested shafts give a soft edge; slices fade them out with depth
@@ -60,8 +62,8 @@ async function backdrop() {
       const edge = (v) => [x * W - w / 2 + (-sp * 0.6 - (-w / 2)) * v, x * W + w / 2 + (sp - w / 2) * v];
       for (let i = 0; i < slices; i++) {
         const [l0, r0] = edge(i / slices), [l1, r1] = edge((i + 1) / slices);
-        await color(rgba([170, 225, 255], a * (1 - i / slices) ** 1.3));
-        await call('draw_shape', { shape: 'polygon', points: [[l0, (end * i) / slices], [r0, (end * i) / slices], [r1, (end * (i + 1)) / slices], [l1, (end * (i + 1)) / slices]] });
+        const col = rgba([170, 225, 255], a * (1 - i / slices) ** 1.3);
+        await call('draw_gradient', { type: 'linear', from: col, to: col, shape: 'polygon', points: [[l0, (end * i) / slices], [r0, (end * i) / slices], [r1, (end * (i + 1)) / slices], [l1, (end * (i + 1)) / slices]] });
       }
     }
   }
@@ -108,10 +110,8 @@ async function jelly(j, t) {
   await color(rgba(light, 1));
   await call('stroke', { strokes: Array.from({ length: 4 }, (_, i) => hang(cx - R * 0.27 + i * R * 0.18, rim - ry * 0.05, R * (1.5 + 0.25 * (i % 2)), R * 0.16, tw * 1 + i * 1.3 + 0.6, 2.2)) });
   // The translucent bell, a brighter inner dome and its rim.
-  await color(rgba(j.c, 0.4 * fade));
-  await call('draw_shape', { shape: 'polygon', points: bell(cx, cy, rx, ry, tw) });
-  await color(rgba(light, 0.28 * fade));
-  await call('draw_shape', { shape: 'polygon', points: bell(cx, cy + ry * 0.06, rx * 0.68, ry * 0.7, tw + 1) });
+  await call('draw_gradient', { type: 'radial', cx, cy: cy - ry * 0.2, r: rx, from: rgba(light, 0.45 * fade), to: rgba(j.c, 0.35 * fade), shape: 'polygon', points: bell(cx, cy, rx, ry, tw) });
+  await call('draw_gradient', { type: 'radial', cx, cy: cy - ry * 0.15, r: rx * 0.7, from: rgba(light, 0.32 * fade), to: rgba(j.c, 0.2 * fade), shape: 'polygon', points: bell(cx, cy + ry * 0.06, rx * 0.68, ry * 0.7, tw + 1) });
   await brush('neon', { size: Math.max(2, 5 * s * (R / (0.19 * W)) ** 0.5), opacity: 0.9 * fade });
   await color(rgba(j.c, 1));
   await call('stroke', { points: bell(cx, cy, rx, ry, tw).slice(25) });

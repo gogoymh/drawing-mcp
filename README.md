@@ -148,38 +148,41 @@ Rebuild with `node scripts/emoticon.js` (single sample or 4-loop studio export: 
 | <img src="assets/brush-pixel_eraser.png" width="200" alt="pixel_eraser brush sample"> | `pixel_eraser` | Square, aliased eraser that clears whole pixels. Pixel art cleanup. |
 <!-- brushes:end -->
 
-Every brush takes `size`, `opacity`, `hardness`, `taper`, and (flat tips) `angle` overrides. Erasers turn upper layers transparent and bring the background layer back to its background color, so they never punch holes. Regenerate the samples with `node scripts/brush-samples.js`.
+Every brush takes `size`, `opacity`, `hardness`, `taper`, `pressureOpacity`, and (flat tips) `angle` overrides, plus per-point `[x, y, pressure]` Apple Pencil-style pressure sensitivity. Erasers turn upper layers transparent and bring the background layer back to its background color, so they never punch holes. Regenerate the samples with `node scripts/brush-samples.js`.
 
 ## Colors
 
-Palette names (`red`, `sky`, `skin`, …), `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgba(r, g, b, a)`, or `[r, g, b, a]`.
+Built-in palette names (`red`, `sky`, `skin`, …), custom swatches saved via `manage_palette` / `pick_color`, `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgba(r, g, b, a)`, `hsl(h, s%, l%)` / `hsla(h, s%, l%, a)`, or `[r, g, b, a]`.
 
 ## Tools
 
 | Tool | What it does |
 |---|---|
 | `new_canvas` / `load_image` | Create an empty RGBA canvas (asks the user if size or subject is missing) / load an existing PNG as a canvas or layer |
+| `transform_canvas` | Procreate canvas actions: `flip` horizontal/vertical, `rotate` 90/180/270°, `crop`, or `resize` (`scale` artwork or `canvas` bounds) |
 | `new_animation` | Frame-by-frame mode: e.g. 24 or 30 frames at 24 or 30 fps, each frame its own layered canvas |
 | `select_frame` / `next_frame` | Switch to a frame (`copyFrom`, `clearLayers`) / advance to the next frame carrying unchanged layers forward |
 | `tween_frames` | Interpolate a layer across `startFrame..endFrame` with `linear`, `ease_in`, `ease_out`, `ease_in_out`, `ping_pong` or `sine` (`seamless`, `wrap`) |
 | `batch` | Run many drawing, layer or frame steps in one call to cut round-trips |
-| `get_palette` | Brushes, colors, blend modes, and current state |
-| `select_brush` / `select_color` | Choose default brush and color (`stroke`, `draw_shape` and `fill` also accept inline `brush`, `size`, `color`, `layer`) |
-| `stroke` | Drag a brush through points (`smooth` Catmull-Rom splines, `quadratic`/`cubic` Bezier curves, multi-stroke batches) |
-| `draw_shape` | `rectangle`, `rounded_rectangle`, `ellipse`, `arc`, `polygon` (with `angle` rotation and `smooth` closed splines) |
-| `draw_gradient` | Multi-stop `linear` or `radial` gradient across the canvas or clipped inside any shape |
-| `draw_text` | Scalable ASCII, symbol and Korean Hangul text (`sans`, `round`, `bold`, `pixel`, alignment, wrapping, rotation, sticker `outlineColor`) |
-| `fill` | Paint bucket with tolerance and inline `color`/`layer` |
-| `erase` | Erase a path, a shape, or a whole layer in one call; the selected brush and color stay |
-| `layer_effect` | Euclidean `outline` (sticker border), drop `shadow`, or outer `glow` on one layer or across `"all"` visible layers |
+| `get_palette` / `manage_palette` | Inspect brushes/state; save custom named swatches, mix colors, and generate color harmonies (`shading`, `complementary`, `analogous`, `triadic`, …) |
+| `select_brush` / `select_color` / `pick_color` | Choose default brush/color, or eyedropper-sample `(x, y)` (with optional radius average) from the canvas or a layer |
+| `set_symmetry` | Procreate Drawing Assist symmetry guide (`vertical`, `horizontal`, `quadrant`, `radial` + kaleidoscope `mirror`) |
+| `set_selection` | Procreate Selection mask (`shape`, `fromLayer`, `magicWand`, `feather`, `add`/`subtract`/`intersect`, `invert`, `clear`) |
+| `stroke` | Drag a brush through `[x, y]` or pressure-sensitive `[x, y, pressure]` points (`smooth` splines, `closed` loops, `quadratic`/`cubic` Beziers, multi-stroke batches) |
+| `draw_gradient` | Multi-stop `linear` or `radial` gradient across the canvas or clipped inside a region |
+| `draw_text` | Global Unicode typography — renders any language & script (Latin, CJK, Arabic/RTL, Indic, Thai, Cyrillic, Greek, Emoji) with `sans`, `round`, `bold`, `serif`, `mono`, `pixel`, custom `fontFamily`, alignment, wrapping, rotation, and sticker `outlineColor` |
+| `fill` | Paint bucket (ColorDrop) with tolerance, `referenceLayer` / `sampleAll` lineart coloring, and `expand` anti-alias gap fill |
+| `erase` | Erase a path (`smooth`/`curve`/pressure), a shape, or a whole layer in one call; the selected brush and color stay |
+| `layer_effect` / `adjust_layer` | Euclidean `outline`, `shadow`, `glow` effects; Procreate Adjustments (`hue`, `saturation`, `lightness`, `brightness`, `contrast`, `temperature`, Gaussian `blur`, `noise`, `grayscale`, `invert`, `posterize`) |
 | `get_pixel` | Read one RGBA pixel of the picture or of one layer |
-| `add_layer` / `set_layer` | Add or update layers: visibility, opacity, rename, `blendMode` (`normal`, `multiply`, `screen`, `overlay`, `add`), `alphaLock`, `clipToBelow` |
+| `add_layer` / `set_layer` | Add or update layers: visibility, opacity, rename, 17 `blendMode`s (`normal`, `multiply`, `screen`, `overlay`, `add`, `darken`, `lighten`, `color_dodge`, `color_burn`, `soft_light`, `hard_light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`), `alphaLock`, `clipToBelow` |
+| `move_layer` / `duplicate_layer` | Reorder layers (`up`, `down`, `top`, `bottom`, `above`, `below`, index) / duplicate a layer with pixels, vector ops, and flags |
 | `select_layer` / `list_layers` / `get_layer` | Pick active layer / list stack / inspect held strokes and bounds |
-| `copy_layer` / `transform_layer` | Copy layers across frames / shift, scale, rotate or edge-wrap held strokes without blur |
+| `copy_layer` / `transform_layer` | Copy layers across frames / shift, scale, `flipX`/`flipY`, rotate or edge-wrap held strokes without blur |
 | `merge_layers` / `delete_layer` | Merge down (`all: true` to flatten) / drop a layer |
-| `undo` | Step back (10 levels, layer changes included) |
-| `view_canvas` | View picture or one layer as PNG, with `crop` zoom, coordinate `grid`, animation `onionSkin`, or multi-frame `sheet` |
-| `save_canvas` | Write the flattened PNG file |
+| `undo` / `redo` | Step backward or forward (up to 30 levels, layer & canvas actions included) |
+| `view_canvas` | View picture or one layer as PNG, with `crop` zoom, coordinate `grid`, symmetry/selection `guides`, animation `onionSkin`, or multi-frame `sheet` |
+| `save_canvas` / `save_svg` | Write flattened PNG (or `.svg` automatically) / export scalable layered vector SVG (`mode: auto|vector|raster`, `textAsPath`, `animated` CSS keyframes) |
 | `save_frames` / `save_animation` | Write every frame as numbered RGBA PNGs / as an animated WebP (`.webp`, needs `img2webp`) or looping APNG (`.png`) at the set fps |
 | `save_video` | Write the animation as an H.264 MP4 for Reels, Shorts and TikTok (`loops`, `scale`, `background`, optional `audio` muxing; needs ffmpeg) |
 | `save_timelapse` | Write the whole process, blank canvas to last stroke, as an animated GIF |
@@ -200,6 +203,8 @@ The first `new_canvas` starts a page on `http://127.0.0.1:<port>/`: the canvas o
 | `DRAWING_MCP_PREVIEW_PORT=4777` | Pin the port (default: a free one) |
 | `DRAWING_MCP_FFMPEG=/path/to/ffmpeg` | ffmpeg for `save_video` (default: `ffmpeg` on PATH) |
 | `DRAWING_MCP_IMG2WEBP=/path/to/img2webp` | img2webp for `save_animation` `.webp` export (default: `img2webp` on PATH) |
+| `DRAWING_MCP_RSVG=/path/to/rsvg-convert` | Optional `rsvg-convert` (Pango/HarfBuzz) path for Unicode `draw_text` on Linux |
+| `DRAWING_MCP_TEXT_ENGINE=vector` | Force the pure-JS fallback text engine instead of OS native Unicode text rendering |
 
 ## Benchmark: watch an agent paint
 

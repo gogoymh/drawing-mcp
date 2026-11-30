@@ -15,8 +15,8 @@ async function sixFrames(c, width = 32, height = 48) {
   ok(await c.call('new_animation', { width, height, frames: 6, fps: 12 }));
   for (let f = 1; f <= 6; f++) {
     ok(await c.call('select_frame', { frame: f }));
-    await c.call('select_color', { color: `rgb(${COLORS[f - 1].join(',')})` });
-    ok(await c.call('draw_shape', { shape: 'rectangle', x: 0, y: 0, width, height: height - 16 }));
+    const col = `rgb(${COLORS[f - 1].join(',')})`;
+    ok(await c.call('draw_gradient', { from: col, to: col, shape: 'rectangle', x: 0, y: 0, width, height: height - 16 }));
   }
 }
 

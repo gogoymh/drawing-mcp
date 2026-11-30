@@ -1,10 +1,11 @@
 // Layered RGBA canvas with paint-app brushes, a color palette, shapes, a fill bucket and undo.
 import { deflateSync, inflateSync } from 'node:zlib';
-import { buildShapeGeometry, renderLayerEffect } from './curves.js';
-import { paintTextOnCanvas } from './text.js';
+import { buildShapeGeometry, renderLayerEffect, blurAlpha } from './curves.js';
+import { paintTextOnCanvas, layoutText } from './text.js';
+import { parseHslString, adjustPixels } from './color.js';
 
 export const MAX_SIDE = 4096;
-const UNDO_LIMIT = 10;
+const UNDO_LIMIT = 30;
 /** Pixel bytes undo may hold on its own; big canvases keep fewer steps (at least one). */
 const UNDO_BYTES = 96 * 1024 * 1024;
 /** Deflated copy of each raw layer buffer already packed, so a buffer shared by many frames is compressed once. */
@@ -63,14 +64,15 @@ export const PALETTE = {
   sky: [135, 206, 235, 255], transparent: [0, 0, 0, 0],
 };
 
-/** Parse a palette name, #rgb, #rrggbb, #rrggbbaa, rgb()/rgba() (alpha 0..1) or [r,g,b,a?]. */
-export function parseColor(input) {
+/** Parse a palette/custom swatch name, #rgb, #rrggbb, #rrggbbaa, rgb()/rgba(), hsl()/hsla() or [r,g,b,a?]. */
+export function parseColor(input, customPalette = null) {
   if (Array.isArray(input)) {
     const [r, g, b, a = 255] = input.map(Number);
     if ([r, g, b, a].some((v) => !Number.isFinite(v))) throw new Error(`Invalid color array: ${JSON.stringify(input)}`);
     return [r, g, b, a].map(clamp255);
   }
   const s = String(input ?? '').trim().toLowerCase();
+  if (customPalette && customPalette[s]) return [...customPalette[s]];
   if (PALETTE[s]) return [...PALETTE[s]];
   let m = s.match(/^#?([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/);
   if (m) {
@@ -84,20 +86,77 @@ export function parseColor(input) {
     const p = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
     if (p.length >= 3 && p.every(Number.isFinite)) return [clamp255(p[0]), clamp255(p[1]), clamp255(p[2]), p.length > 3 ? clamp255(p[3] * 255) : 255];
   }
-  throw new Error(`Unknown color "${input}". Use a palette name (${Object.keys(PALETTE).join(', ')}), #rrggbb[aa], rgba(r,g,b,a) or [r,g,b,a].`);
+  const hsl = parseHslString(s);
+  if (hsl) return hsl;
+  throw new Error(`Unknown color "${input}". Use a palette/swatch name (${Object.keys(PALETTE).join(', ')}), #rrggbb[aa], rgba(r,g,b,a), hsl(h,s%,l%) or [r,g,b,a].`);
 }
 
 const clamp255 = (v) => Math.max(0, Math.min(255, Math.round(v)));
 const clamp01 = (v) => Math.max(0, Math.min(1, Number.isFinite(+v) ? +v : 1));
 
-export const BLEND_MODES = ['normal', 'multiply', 'screen', 'overlay', 'add'];
+export const BLEND_MODES = [
+  'normal', 'multiply', 'screen', 'overlay', 'add',
+  'darken', 'lighten', 'color_dodge', 'color_burn', 'soft_light', 'hard_light',
+  'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity',
+];
+const NON_SEPARABLE = new Set(['hue', 'saturation', 'color', 'luminosity']);
 
 function blendChannel(mode, cb, cs) {
   if (mode === 'multiply') return cb * cs;
   if (mode === 'screen') return cb + cs - cb * cs;
   if (mode === 'overlay') return cb < 0.5 ? 2 * cb * cs : 1 - 2 * (1 - cb) * (1 - cs);
   if (mode === 'add') return Math.min(1, cb + cs);
+  if (mode === 'darken') return Math.min(cb, cs);
+  if (mode === 'lighten') return Math.max(cb, cs);
+  if (mode === 'color_dodge') return cb === 0 ? 0 : cs >= 1 ? 1 : Math.min(1, cb / (1 - cs));
+  if (mode === 'color_burn') return cb >= 1 ? 1 : cs === 0 ? 0 : 1 - Math.min(1, (1 - cb) / cs);
+  if (mode === 'hard_light') return cs < 0.5 ? 2 * cb * cs : 1 - 2 * (1 - cb) * (1 - cs);
+  if (mode === 'soft_light') {
+    const d = cb <= 0.25 ? ((16 * cb - 12) * cb + 4) * cb : Math.sqrt(cb);
+    return cs <= 0.5 ? cb - (1 - 2 * cs) * cb * (1 - cb) : cb + (2 * cs - 1) * (d - cb);
+  }
+  if (mode === 'difference') return Math.abs(cb - cs);
+  if (mode === 'exclusion') return cb + cs - 2 * cb * cs;
   return cs;
+}
+
+// W3C Compositing & Blending Level 1 non-separable color helpers (0..1 RGB).
+const lum = (r, g, b) => 0.3 * r + 0.59 * g + 0.11 * b;
+const sat = (r, g, b) => Math.max(r, g, b) - Math.min(r, g, b);
+function clipColor(r, g, b) {
+  const l = lum(r, g, b), n = Math.min(r, g, b), x = Math.max(r, g, b);
+  if (n < 0) { const k = l / (l - n); r = l + (r - l) * k; g = l + (g - l) * k; b = l + (b - l) * k; }
+  if (x > 1) { const k = (1 - l) / (x - l); r = l + (r - l) * k; g = l + (g - l) * k; b = l + (b - l) * k; }
+  return [r, g, b];
+}
+function setLum(r, g, b, l) {
+  const d = l - lum(r, g, b);
+  return clipColor(r + d, g + d, b + d);
+}
+function setSat(r, g, b, s) {
+  const c = [r, g, b];
+  const idx = [0, 1, 2].sort((a, bb) => c[a] - c[bb]);
+  const [iMin, iMid, iMax] = idx;
+  if (c[iMax] > c[iMin]) {
+    c[iMid] = ((c[iMid] - c[iMin]) * s) / (c[iMax] - c[iMin]);
+    c[iMax] = s;
+  } else {
+    c[iMid] = c[iMax] = 0;
+  }
+  c[iMin] = 0;
+  return c;
+}
+function blendNonSeparable(mode, br, bg, bb, sr, sg, sb) {
+  if (mode === 'hue') {
+    const [r, g, b] = setSat(sr, sg, sb, sat(br, bg, bb));
+    return setLum(r, g, b, lum(br, bg, bb));
+  }
+  if (mode === 'saturation') {
+    const [r, g, b] = setSat(br, bg, bb, sat(sr, sg, sb));
+    return setLum(r, g, b, lum(br, bg, bb));
+  }
+  if (mode === 'color') return setLum(sr, sg, sb, lum(br, bg, bb));
+  return setLum(br, bg, bb, lum(sr, sg, sb)); // luminosity
 }
 
 /** Composite src onto dst in place with layer opacity, optional blend mode, and optional base-layer clipping alpha. */
@@ -120,6 +179,7 @@ export function over(dst, src, opacity = 1, blendMode = 'normal', clipAlpha = nu
     return;
   }
   const mode = blendMode || 'normal';
+  const nonSep = NON_SEPARABLE.has(mode);
   for (let i = 0, p = 0, n = dst.length; i < n; i += 4, p++) {
     const s = src[i + 3];
     if (s === 0) continue;
@@ -133,10 +193,20 @@ export function over(dst, src, opacity = 1, blendMode = 'normal', clipAlpha = nu
       continue;
     }
     const oa = sa + da * (1 - sa);
-    for (let c = 0; c < 3; c++) {
-      const cb = dst[i + c] / 255, cs = src[i + c] / 255;
-      const bm = mode === 'normal' ? cs : blendChannel(mode, cb, cs);
-      dst[i + c] = ((sa * (1 - da) * cs + sa * da * bm + (1 - sa) * da * cb) / oa) * 255;
+    if (nonSep) {
+      const br = dst[i] / 255, bg = dst[i + 1] / 255, bb = dst[i + 2] / 255;
+      const sr = src[i] / 255, sg = src[i + 1] / 255, sb = src[i + 2] / 255;
+      const bm = blendNonSeparable(mode, br, bg, bb, sr, sg, sb);
+      const bc = [br, bg, bb], sc = [sr, sg, sb];
+      for (let c = 0; c < 3; c++) {
+        dst[i + c] = ((sa * (1 - da) * sc[c] + sa * da * bm[c] + (1 - sa) * da * bc[c]) / oa) * 255;
+      }
+    } else {
+      for (let c = 0; c < 3; c++) {
+        const cb = dst[i + c] / 255, cs = src[i + c] / 255;
+        const bm = mode === 'normal' ? cs : blendChannel(mode, cb, cs);
+        dst[i + c] = ((sa * (1 - da) * cs + sa * da * bm + (1 - sa) * da * cb) / oa) * 255;
+      }
     }
     dst[i + 3] = oa * 255;
   }
@@ -166,6 +236,8 @@ export class Canvas {
     this.layers = [{ name: 'Background', visible: true, opacity: 1, data, ops: [], ...(bg[3] > 0 && { paper: bg }) }];
     this.active = 0;
     this.history = [];
+    this.redoHistory = [];
+    this.selection = null;
     this.strokeCount = 0;
   }
 
@@ -175,7 +247,7 @@ export class Canvas {
 
   /** Fork the current layers with fresh undo history. Drawing must snapshot before writing shared pixels. */
   fork() {
-    return Object.assign(Object.create(Canvas.prototype), this, { layers: this.layers.slice(), history: [] });
+    return Object.assign(Object.create(Canvas.prototype), this, { layers: this.layers.slice(), history: [], redoHistory: [], selection: null });
   }
 
   /**
@@ -183,22 +255,25 @@ export class Canvas {
    * draw=true (before painting) gives the active layer a fresh pixel copy, so only that one layer is copied.
    */
   snapshot(draw = true, layer = this.active) {
-    this.history.push({ layers: this.layers.slice(), active: this.active });
+    this.history.push({ width: this.width, height: this.height, layers: this.layers.slice(), active: this.active, selection: this.selection });
+    this.redoHistory = [];
     if (this.history.length > UNDO_LIMIT) this.history.shift();
     if (draw) this.layers[layer] = { ...this.layers[layer], data: this.layers[layer].data.slice() };
     while (this.history.length > 1 && this.undoBytes() > UNDO_BYTES) this.history.shift();
   }
 
-  /** Bytes of raw pixels only the undo history keeps alive. */
+  /** Bytes of raw pixels only the undo/redo history keeps alive. */
   undoBytes() {
     const live = new Set(this.layers.map((l) => l.data)), seen = new Set();
     let n = 0;
-    for (const h of this.history) for (const l of h.layers) if (l.data && !live.has(l.data) && !seen.has(l.data)) { seen.add(l.data); n += l.data.byteLength; }
+    for (const stack of [this.history, this.redoHistory || []]) {
+      for (const h of stack) for (const l of h.layers) if (l.data && !live.has(l.data) && !seen.has(l.data)) { seen.add(l.data); n += l.data.byteLength; }
+    }
     return n;
   }
 
   /**
-   * Compress every layer and undo step (an animation frame that is not selected). Layer objects are replaced, not changed,
+   * Compress every layer and undo/redo step (an animation frame that is not selected). Layer objects are replaced, not changed,
    * so forks that share them keep their pixels. Returns the packed byte count.
    */
   pack() {
@@ -216,6 +291,7 @@ export class Canvas {
     };
     this.layers = this.layers.map(p);
     this.history = this.history.map((h) => ({ ...h, layers: h.layers.map(p) }));
+    this.redoHistory = (this.redoHistory || []).map((h) => ({ ...h, layers: h.layers.map(p) }));
     this.packed = true;
     let n = 0;
     for (const l of done.values()) n += l.z.length;
@@ -237,6 +313,7 @@ export class Canvas {
     };
     this.layers = this.layers.map(u);
     this.history = this.history.map((h) => ({ ...h, layers: h.layers.map(u) }));
+    this.redoHistory = (this.redoHistory || []).map((h) => ({ ...h, layers: h.layers.map(u) }));
     this.packed = false;
   }
 
@@ -258,18 +335,336 @@ export class Canvas {
     this.layers[this.active] = { ...this.layers[this.active], ops: [] };
   }
 
-  /** Append one brush/shape/fill/erase operation to a layer's held operation list. */
+  /** Append one brush/shape/fill/erase operation to a layer's held operation list (recording alphaLock state at draw time). */
   pushOp(op, index = this.active) {
     const l = this.layers[index];
-    this.layers[index] = { ...l, ops: [...(l.ops || []), op] };
+    const stamped = l.alphaLock && op.alphaLock == null ? { ...op, alphaLock: true } : op;
+    this.layers[index] = { ...l, ops: [...(l.ops || []), stamped] };
   }
 
   undo() {
     const prev = this.history.pop();
     if (!prev) return false;
+    (this.redoHistory ||= []).push({ width: this.width, height: this.height, layers: this.layers.slice(), active: this.active, selection: this.selection });
+    if (this.redoHistory.length > UNDO_LIMIT) this.redoHistory.shift();
+    if (prev.width != null) this.width = prev.width;
+    if (prev.height != null) this.height = prev.height;
     this.layers = prev.layers;
     this.active = prev.active;
+    this.selection = prev.selection ?? null;
     return true;
+  }
+
+  redo() {
+    const next = (this.redoHistory || []).pop();
+    if (!next) return false;
+    this.history.push({ width: this.width, height: this.height, layers: this.layers.slice(), active: this.active, selection: this.selection });
+    if (this.history.length > UNDO_LIMIT) this.history.shift();
+    if (next.width != null) this.width = next.width;
+    if (next.height != null) this.height = next.height;
+    this.layers = next.layers;
+    this.active = next.active;
+    this.selection = next.selection ?? null;
+    return true;
+  }
+
+  /** Move a layer to a new position in the stack (index, 'up', 'down', 'top', 'bottom', or { above | below }). */
+  moveLayer(ref, target) {
+    const from = this.layerIndex(ref);
+    const n = this.layers.length;
+    let to = from;
+    if (target === 'up') to = Math.min(n - 1, from + 1);
+    else if (target === 'down') to = Math.max(0, from - 1);
+    else if (target === 'top') to = n - 1;
+    else if (target === 'bottom') to = 0;
+    else if (target && typeof target === 'object') {
+      if (target.above != null) {
+        const idx = this.layerIndex(target.above);
+        to = from < idx ? idx : idx + 1;
+      } else if (target.below != null) {
+        const idx = this.layerIndex(target.below);
+        to = from < idx ? idx - 1 : idx;
+      }
+    } else if (Number.isInteger(+target)) {
+      to = Math.max(0, Math.min(n - 1, +target));
+    } else {
+      throw new Error('Pass to (index, "up", "down", "top", "bottom"), above, or below');
+    }
+    if (to === from) return from;
+    this.snapshot(false);
+    const activeLayer = this.layers[this.active];
+    const [moved] = this.layers.splice(from, 1);
+    this.layers.splice(to, 0, moved);
+    this.active = this.layers.indexOf(activeLayer);
+    return to;
+  }
+
+  /** Duplicate a layer (pixels, ops, blendMode, opacity, flags) right above the source and make it active. */
+  duplicateLayer(ref, customName) {
+    if (this.layers.length >= MAX_LAYERS) throw new Error(`At most ${MAX_LAYERS} layers`);
+    const i = this.layerIndex(ref), src = this.layers[i];
+    let name = customName ? String(customName).trim() : `${src.name} copy`;
+    let k = 2;
+    while (this.layers.some((l) => l.name.toLowerCase() === name.toLowerCase())) {
+      name = customName ? `${String(customName).trim()} ${k++}` : `${src.name} copy ${k++}`;
+    }
+    this.snapshot(false);
+    const { z: _z, paper: _paper, ...rest } = src;
+    const copy = { ...rest, name, data: layerPixels(src).slice(), ops: [...(src.ops || [])] };
+    const at = i + 1;
+    this.layers.splice(at, 0, copy);
+    this.active = at;
+    return at;
+  }
+
+  /** Apply Procreate-style color/filter adjustments (HSL, contrast, blur, noise, invert, grayscale, posterize) to a layer. */
+  adjustLayer(ref, opts = {}) {
+    const i = this.layerIndex(ref), l = this.layers[i];
+    this.snapshot(false);
+    const next = adjustPixels(layerPixels(l), this.width, this.height, opts, this.selection, !!l.alphaLock);
+    this.layers[i] = { ...l, data: next, ops: [] };
+    return i;
+  }
+
+  /** Build, combine, invert or clear a per-pixel Float32Array selection mask (0..1) on the canvas. */
+  setSelection(opts = {}) {
+    const { clear = false, invert = false, shape, fromLayer, magicWand, feather = 0, op = 'replace' } = opts;
+    if (clear) {
+      this.selection = null;
+      return { active: false, pixels: 0 };
+    }
+    const W = this.width, H = this.height, N = W * H;
+    let incoming = null;
+
+    if (fromLayer != null) {
+      const li = this.layerIndex(fromLayer);
+      const px = layerPixels(this.layers[li]);
+      incoming = new Float32Array(N);
+      for (let p = 0; p < N; p++) incoming[p] = px[p * 4 + 3] / 255;
+    } else if (magicWand) {
+      const mx = Math.floor(+magicWand.x), my = Math.floor(+magicWand.y);
+      const tol = +(magicWand.tolerance ?? 16);
+      const sample = magicWand.sampleAll ? this.composite() : layerPixels(this.layers[this.layerIndex(magicWand.layer)]);
+      const seed = this.getPixel(mx, my, sample);
+      const seen = new Uint8Array(N);
+      incoming = new Float32Array(N);
+      const stack = [my * W + mx];
+      seen[my * W + mx] = 1;
+      while (stack.length) {
+        const p = stack.pop(), o = p * 4;
+        if (Math.abs(sample[o] - seed[0]) > tol || Math.abs(sample[o + 1] - seed[1]) > tol ||
+            Math.abs(sample[o + 2] - seed[2]) > tol || Math.abs(sample[o + 3] - seed[3]) > tol) continue;
+        incoming[p] = 1;
+        const px = p % W, py = (p / W) | 0;
+        if (px > 0 && !seen[p - 1]) { seen[p - 1] = 1; stack.push(p - 1); }
+        if (px < W - 1 && !seen[p + 1]) { seen[p + 1] = 1; stack.push(p + 1); }
+        if (py > 0 && !seen[p - W]) { seen[p - W] = 1; stack.push(p - W); }
+        if (py < H - 1 && !seen[p + W]) { seen[p + W] = 1; stack.push(p + W); }
+      }
+    } else if (shape) {
+      const g = shapeGeometry(shape, opts, opts.points);
+      incoming = new Float32Array(N);
+      let x0 = 0, y0 = 0, x1 = W, y1 = H, inside;
+      if (g.ellipse) {
+        const [ex, ey, rx, ry] = g.ellipse;
+        x0 = Math.max(0, Math.floor(ex - rx)); x1 = Math.min(W, Math.ceil(ex + rx));
+        y0 = Math.max(0, Math.floor(ey - ry)); y1 = Math.min(H, Math.ceil(ey + ry));
+        inside = (px, py) => ((px - ex) / rx) ** 2 + ((py - ey) / ry) ** 2 <= 1;
+      } else if (g.rotatedEllipse) {
+        const [ex, ey, rx, ry, rad] = g.rotatedEllipse, cos = Math.cos(rad), sin = Math.sin(rad);
+        const bx = Math.hypot(rx * cos, ry * sin), by = Math.hypot(rx * sin, ry * cos);
+        x0 = Math.max(0, Math.floor(ex - bx)); x1 = Math.min(W, Math.ceil(ex + bx));
+        y0 = Math.max(0, Math.floor(ey - by)); y1 = Math.min(H, Math.ceil(ey + by));
+        inside = (px, py) => { const dx = px - ex, dy = py - ey; return ((dx * cos + dy * sin) / rx) ** 2 + ((-dx * sin + dy * cos) / ry) ** 2 <= 1; };
+      } else {
+        const pts = g.polygon;
+        x0 = Math.max(0, Math.floor(Math.min(...pts.map((p) => p[0])))); x1 = Math.min(W, Math.ceil(Math.max(...pts.map((p) => p[0]))));
+        y0 = Math.max(0, Math.floor(Math.min(...pts.map((p) => p[1])))); y1 = Math.min(H, Math.ceil(Math.max(...pts.map((p) => p[1]))));
+        inside = (px, py) => {
+          let r = false;
+          for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+            const [xi, yi] = pts[i], [xj, yj] = pts[j];
+            if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) r = !r;
+          }
+          return r;
+        };
+      }
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          let n = 0;
+          for (let sy = 0; sy < 4; sy++) for (let sx = 0; sx < 4; sx++) if (inside(x + (sx + 0.5) / 4, y + (sy + 0.5) / 4)) n++;
+          if (n) incoming[y * W + x] = n / 16;
+        }
+      }
+    }
+
+    if (incoming && feather > 0) incoming = blurAlpha(incoming, W, H, feather);
+
+    let next;
+    if (incoming) {
+      if (!this.selection || op === 'replace') {
+        next = incoming;
+      } else {
+        next = new Float32Array(N);
+        const cur = this.selection;
+        for (let p = 0; p < N; p++) {
+          if (op === 'add') next[p] = Math.min(1, cur[p] + incoming[p]);
+          else if (op === 'subtract') next[p] = Math.max(0, cur[p] - incoming[p]);
+          else if (op === 'intersect') next[p] = Math.min(cur[p], incoming[p]);
+          else next[p] = incoming[p];
+        }
+      }
+    } else if (invert && this.selection) {
+      next = this.selection.slice();
+    } else {
+      throw new Error('Pass shape, fromLayer, magicWand, invert=true (with an active selection), or clear=true');
+    }
+
+    if (invert) {
+      for (let p = 0; p < N; p++) next[p] = 1 - next[p];
+    }
+    let count = 0;
+    for (let p = 0; p < N; p++) if (next[p] > 0.01) count++;
+    this.selection = next;
+    return { active: true, pixels: count, percent: +((count / N) * 100).toFixed(1) };
+  }
+
+  /** Canvas-wide actions: flip ('horizontal'|'vertical'), rotate (90|180|270|-90), crop, or resize ('scale'|'canvas'). */
+  transformCanvas({ flip, rotate, crop, resize } = {}) {
+    const oldW = this.width, oldH = this.height;
+    let newW = oldW, newH = oldH;
+    let mode = null;
+
+    if (flip) {
+      if (flip !== 'horizontal' && flip !== 'vertical') throw new Error('flip must be "horizontal" or "vertical"');
+      mode = 'flip';
+    } else if (rotate != null) {
+      const degNorm = ((Math.round(+rotate) % 360) + 360) % 360;
+      if (![90, 180, 270].includes(degNorm)) throw new Error('rotate must be 90, 180, 270 or -90');
+      mode = `rot${degNorm}`;
+      if (degNorm === 90 || degNorm === 270) { newW = oldH; newH = oldW; }
+    } else if (crop) {
+      const cx = Math.floor(+crop.x || 0), cy = Math.floor(+crop.y || 0);
+      const cw = Math.round(+crop.width), ch = Math.round(+crop.height);
+      if (!Number.isInteger(cw) || !Number.isInteger(ch) || cw < 1 || ch < 1 || cw > MAX_SIDE || ch > MAX_SIDE) {
+        throw new Error(`crop width and height must be integers 1..${MAX_SIDE}`);
+      }
+      newW = cw; newH = ch; mode = 'crop';
+      crop = { x: cx, y: cy, width: cw, height: ch };
+    } else if (resize) {
+      const rw = Math.round(+resize.width), rh = Math.round(+resize.height);
+      if (!Number.isInteger(rw) || !Number.isInteger(rh) || rw < 1 || rh < 1 || rw > MAX_SIDE || rh > MAX_SIDE) {
+        throw new Error(`resize width and height must be integers 1..${MAX_SIDE}`);
+      }
+      newW = rw; newH = rh;
+      mode = resize.mode === 'canvas' ? 'resize_canvas' : 'resize_scale';
+    } else {
+      throw new Error('Pass flip, rotate, crop, or resize');
+    }
+
+    this.snapshot(false);
+    const oldLayers = this.layers;
+    this.width = newW;
+    this.height = newH;
+    this.selection = null;
+
+    const anchorOff = (anchor = 'center') => {
+      const dx = newW - oldW, dy = newH - oldH;
+      const ax = anchor.includes('left') ? 0 : anchor.includes('right') ? dx : Math.floor(dx / 2);
+      const ay = anchor.includes('top') ? 0 : anchor.includes('bottom') ? dy : Math.floor(dy / 2);
+      return [ax, ay];
+    };
+
+    this.layers = oldLayers.map((l) => {
+      const fresh = new Uint8ClampedArray(newW * newH * 4);
+      if (l.paper && l.paper[3] > 0) for (let i = 0; i < fresh.length; i += 4) fresh.set(l.paper, i);
+      return { ...l, data: fresh };
+    });
+
+    oldLayers.forEach((l, li) => {
+      const src = layerPixels(l);
+      if (l.ops?.length) {
+        let nextOps;
+        if (mode === 'flip') {
+          nextOps = transformOps(l.ops, {
+            dx: 0, dy: 0,
+            scaleX: flip === 'horizontal' ? -1 : 1,
+            scaleY: flip === 'vertical' ? -1 : 1,
+            rotate: 0, ax: oldW / 2, ay: oldH / 2,
+          });
+        } else if (mode === 'rot90') {
+          nextOps = transformOps(l.ops, { dx: (newW - oldW) / 2, dy: (newH - oldH) / 2, scaleX: 1, scaleY: 1, rotate: 90, ax: oldW / 2, ay: oldH / 2 });
+        } else if (mode === 'rot180') {
+          nextOps = transformOps(l.ops, { dx: 0, dy: 0, scaleX: 1, scaleY: 1, rotate: 180, ax: oldW / 2, ay: oldH / 2 });
+        } else if (mode === 'rot270') {
+          nextOps = transformOps(l.ops, { dx: (newW - oldW) / 2, dy: (newH - oldH) / 2, scaleX: 1, scaleY: 1, rotate: -90, ax: oldW / 2, ay: oldH / 2 });
+        } else if (mode === 'crop') {
+          nextOps = transformOps(l.ops, { dx: -crop.x, dy: -crop.y, scaleX: 1, scaleY: 1, rotate: 0, ax: 0, ay: 0 });
+        } else if (mode === 'resize_scale') {
+          nextOps = transformOps(l.ops, { dx: 0, dy: 0, scaleX: newW / oldW, scaleY: newH / oldH, rotate: 0, ax: 0, ay: 0 });
+        } else {
+          const [ox, oy] = anchorOff(resize.anchor || 'center');
+          nextOps = transformOps(l.ops, { dx: ox, dy: oy, scaleX: 1, scaleY: 1, rotate: 0, ax: 0, ay: 0 });
+        }
+        this.replayOps(li, nextOps);
+        return;
+      }
+
+      const dst = this.layers[li].data;
+      if (mode === 'flip') {
+        for (let y = 0; y < oldH; y++) {
+          const dy = flip === 'vertical' ? oldH - 1 - y : y;
+          for (let x = 0; x < oldW; x++) {
+            const dx = flip === 'horizontal' ? oldW - 1 - x : x;
+            const s = (y * oldW + x) * 4, d = (dy * newW + dx) * 4;
+            dst[d] = src[s]; dst[d + 1] = src[s + 1]; dst[d + 2] = src[s + 2]; dst[d + 3] = src[s + 3];
+          }
+        }
+      } else if (mode === 'rot90' || mode === 'rot180' || mode === 'rot270') {
+        for (let y = 0; y < oldH; y++) {
+          for (let x = 0; x < oldW; x++) {
+            let dx = x, dy = y;
+            if (mode === 'rot90') { dx = oldH - 1 - y; dy = x; }
+            else if (mode === 'rot180') { dx = oldW - 1 - x; dy = oldH - 1 - y; }
+            else { dx = y; dy = oldW - 1 - x; }
+            const s = (y * oldW + x) * 4, d = (dy * newW + dx) * 4;
+            dst[d] = src[s]; dst[d + 1] = src[s + 1]; dst[d + 2] = src[s + 2]; dst[d + 3] = src[s + 3];
+          }
+        }
+      } else if (mode === 'crop') {
+        for (let y = 0; y < newH; y++) {
+          const sy = y + crop.y;
+          if (sy < 0 || sy >= oldH) continue;
+          for (let x = 0; x < newW; x++) {
+            const sx = x + crop.x;
+            if (sx < 0 || sx >= oldW) continue;
+            const s = (sy * oldW + sx) * 4, d = (y * newW + x) * 4;
+            dst[d] = src[s]; dst[d + 1] = src[s + 1]; dst[d + 2] = src[s + 2]; dst[d + 3] = src[s + 3];
+          }
+        }
+      } else if (mode === 'resize_canvas') {
+        const [ox, oy] = anchorOff(resize.anchor || 'center');
+        for (let y = 0; y < oldH; y++) {
+          const dy = y + oy;
+          if (dy < 0 || dy >= newH) continue;
+          for (let x = 0; x < oldW; x++) {
+            const dx = x + ox;
+            if (dx < 0 || dx >= newW) continue;
+            const s = (y * oldW + x) * 4, d = (dy * newW + dx) * 4;
+            dst[d] = src[s]; dst[d + 1] = src[s + 1]; dst[d + 2] = src[s + 2]; dst[d + 3] = src[s + 3];
+          }
+        }
+      } else {
+        // Bilinear scale
+        const prevAct = this.active;
+        this.active = li;
+        if (!l.paper) dst.fill(0);
+        this.blitImage(src, oldW, oldH, { x: 0, y: 0, width: newW, height: newH, opacity: 1, filter: resize.filter || 'bilinear' });
+        this.active = prevAct;
+      }
+      this.layers[li] = { ...this.layers[li], data: dst, ops: [] };
+    });
+    return { width: this.width, height: this.height };
   }
 
   /** Resolve a layer by index or name (case-insensitive); default the active layer. */
@@ -406,8 +801,12 @@ export class Canvas {
     return Array.from(data.subarray(i, i + 4));
   }
 
-  /** Composite color over pixel i with coverage c (0..1), or erase when erase=true (respecting paper and alphaLock). */
+  /** Composite color over pixel i with coverage c (0..1), or erase when erase=true (respecting selection, paper and alphaLock). */
   blend(i, color, c, erase) {
+    if (this.selection) {
+      c *= this.selection[i >> 2];
+      if (c <= 0) return;
+    }
     const d = this.data, layer = this.layers[this.active];
     if (layer.alphaLock) {
       if (d[i + 3] === 0) return;
@@ -447,15 +846,21 @@ export class Canvas {
   }
 
   /**
-   * Draw a polyline with a brush. points: [[x,y], ...] in pixel coordinates (centers at .5 offsets are fine).
+   * Draw a polyline with a brush. points: [[x,y], ...] or [[x,y,pressure], ...] in pixel coordinates.
    * The brush builds one coverage mask for the whole stroke (so overlaps don't darken), then paints, erases or mixes with it.
    */
   stroke(points, brush, color, seedOverride) {
     if (!Array.isArray(points) || points.length === 0) throw new Error('stroke needs at least one [x, y] point');
+    let hasPressure = false;
     const pts = points.map((p) => {
-      const [x, y] = Array.isArray(p) ? p : [p?.x, p?.y];
+      const [x, y, pr] = Array.isArray(p) ? p : [p?.x, p?.y, p?.pressure];
       if (!Number.isFinite(+x) || !Number.isFinite(+y)) throw new Error(`Invalid point ${JSON.stringify(p)}`);
-      return [+x, +y];
+      if (pr != null) {
+        const clamped = Math.max(0.05, Math.min(1, +pr));
+        if (clamped < 0.999) hasPressure = true;
+        return [+x, +y, clamped];
+      }
+      return [+x, +y, 1];
     });
     const r = Math.max(0.5, brush.size / 2);
     const glowR = brush.glow ? r * (1 + 2 * brush.glow) : r;
@@ -468,7 +873,7 @@ export class Canvas {
     const seed = seedOverride ?? ++this.strokeCount;
     if (x1 <= x0 || y1 <= y0) return 0;
     const w = x1 - x0, h = y1 - y0, n = w * h;
-    const m = { mask: new Float32Array(n), x0, y0, w, h, segs,
+    const m = { mask: new Float32Array(n), x0, y0, w, h, segs, hasPressure,
       u: brush.rainbow ? new Float32Array(n) : null, seg: brush.mode === 'smudge' ? new Int32Array(n).fill(-1) : null, core: brush.glow ? new Float32Array(n) : null };
     if (brush.spacing) this.stampMask(m, brush, r, seed);
     else this.sweepMask(m, brush, r, glowR);
@@ -482,9 +887,9 @@ export class Canvas {
     return segs.length;
   }
 
-  /** Coverage of a brush tip dragged along the segments (round, square or flat nib), with taper, dashes, bristles and glow. */
+  /** Coverage of a brush tip dragged along the segments (round, square or flat nib), with pressure, taper, dashes, bristles and glow. */
   sweepMask(m, brush, r, glowR) {
-    const { mask, x0, y0, w, h, segs } = m;
+    const { mask, x0, y0, w, h, segs, hasPressure } = m;
     const x1 = x0 + w, y1 = y0 + h, pad = glowR + 1;
     // A flat nib is an ellipse; sweeping it is affine-invariant, so map space so the nib becomes a circle.
     const flat = brush.tip === 'flat';
@@ -499,7 +904,8 @@ export class Canvas {
     const radius = (s) => (taperLen ? Math.max(0.5, r * Math.sqrt(Math.max(0.03, Math.min(1, s / taperLen, (L - s) / taperLen)))) : r);
     const dashOn = brush.dash ? brush.dash[0] * brush.size : 0, period = brush.dash ? (brush.dash[0] + brush.dash[1]) * brush.size : 0;
     const nb = brush.bristles || 0, dryStep = Math.max(1, r * 0.6);
-    segs.forEach(([[ax0, ay0], [bx0, by0]], si) => {
+    const pOp = brush.pressureOpacity ? (typeof brush.pressureOpacity === 'number' ? brush.pressureOpacity : 1) : 0;
+    segs.forEach(([[ax0, ay0, ap = 1], [bx0, by0, bp = 1]], si) => {
       const [ax, ay] = map(ax0, ay0), [bx, by] = map(bx0, by0);
       const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy, len = Math.sqrt(len2);
       const sx0 = Math.max(x0, Math.floor(Math.min(ax0, bx0) - pad)), sx1 = Math.min(x1, Math.ceil(Math.max(ax0, bx0) + pad));
@@ -512,18 +918,21 @@ export class Canvas {
           const d = square ? Math.max(Math.abs(ox), Math.abs(oy)) : Math.hypot(ox, oy);
           const s = cum[si] + t * lens[si];
           if (period && s % period > dashOn) continue;
-          const rr = radius(s);
+          const pr = hasPressure ? ap + (bp - ap) * t : 1;
+          const rr = hasPressure ? Math.max(0.5, radius(s) * pr) : radius(s);
           let c;
           if (brush.aliased) c = d <= rr ? 1 : 0;
           else {
             const inner = Math.min(rr * brush.hardness, rr - 0.5), outer = rr + 0.5;
             c = d <= inner ? 1 : d >= outer ? 0 : (outer - d) / (outer - inner);
           }
-          const halo = brush.glow && d < glowR ? (1 - d / glowR) ** 1.5 * 0.7 : 0;
+          const gR = hasPressure ? glowR * pr : glowR;
+          const halo = brush.glow && d < gR ? (1 - d / gR) ** 1.5 * 0.7 : 0;
           if (c <= 0 && halo <= 0) continue;
           // Signed offset across the stroke, -1 (left edge) .. 1 (right edge).
           const u = Math.max(-1, Math.min(1, (len ? (dx * oy - dy * ox) / len : ox) / rr));
           if (c > 0) {
+            if (pOp > 0 && hasPressure) c *= Math.max(0.05, Math.min(1, pr ** pOp));
             if (brush.wetEdge) c *= 1 - brush.wetEdge * (1 - Math.min(1, d / rr));
             if (brush.grain) c *= 1 - brush.grain * hash(x, y, 7); // fixed seed: the same paper texture for every stroke
             if (nb) {
@@ -544,26 +953,31 @@ export class Canvas {
     });
   }
 
-  /** Coverage of separate tip stamps every spacing*size px along the path, each optionally scattered and resized. */
+  /** Coverage of separate tip stamps every spacing*size px along the path, each optionally scattered, pressure-scaled and resized. */
   stampMask(m, brush, r, seed) {
-    const { mask, x0, y0, w, h, segs } = m;
+    const { mask, x0, y0, w, h, segs, hasPressure } = m;
     const step = Math.max(1, brush.spacing * brush.size), star = brush.tip === 'star';
+    const pOp = brush.pressureOpacity ? (typeof brush.pressureOpacity === 'number' ? brush.pressureOpacity : 1) : 0;
     const stamps = [];
     let carry = 0; // distance already walked past the last stamp
-    for (const [[ax, ay], [bx, by]] of segs) {
+    for (const [[ax, ay, ap = 1], [bx, by, bp = 1]] of segs) {
       const len = Math.hypot(bx - ax, by - ay);
-      if (!stamps.length) stamps.push([ax, ay]);
+      if (!stamps.length) stamps.push([ax, ay, ap]);
       let s = step - carry;
-      for (; s <= len; s += step) stamps.push([ax + ((bx - ax) * s) / len, ay + ((by - ay) * s) / len]);
+      for (; s <= len; s += step) {
+        const u = len > 0 ? s / len : 0;
+        stamps.push([ax + (bx - ax) * u, ay + (by - ay) * u, ap + (bp - ap) * u]);
+      }
       carry = len - (s - step);
     }
-    stamps.forEach(([sx, sy], k) => {
+    stamps.forEach(([sx, sy, pr = 1], k) => {
       const rnd = (j) => hash(k, j, seed);
       if (brush.scatter) {
         const a = rnd(1) * 2 * Math.PI, dist = Math.sqrt(rnd(2)) * brush.scatter * brush.size;
         sx += Math.cos(a) * dist; sy += Math.sin(a) * dist;
       }
-      const rr = Math.max(0.5, r * (1 - (brush.sizeJitter || 0) * rnd(3)));
+      const rr = Math.max(0.5, r * (hasPressure ? pr : 1) * (1 - (brush.sizeJitter || 0) * rnd(3)));
+      const opMul = pOp > 0 && hasPressure ? Math.max(0.05, Math.min(1, pr ** pOp)) : 1;
       const inner = Math.min(rr * brush.hardness, rr - 0.5), outer = rr + 0.5;
       const bx0 = Math.max(x0, Math.floor(sx - outer)), bx1 = Math.min(x0 + w, Math.ceil(sx + outer));
       const by0 = Math.max(y0, Math.floor(sy - outer)), by1 = Math.min(y0 + h, Math.ceil(sy + outer));
@@ -572,7 +986,7 @@ export class Canvas {
           const ox = Math.abs(x + 0.5 - sx), oy = Math.abs(y + 0.5 - sy);
           // A four-pointed star is the astroid sqrt|x| + sqrt|y| = sqrt(r).
           const d = star ? (Math.sqrt(ox) + Math.sqrt(oy)) ** 2 : Math.hypot(ox, oy);
-          const c = d <= inner ? 1 : d >= outer ? 0 : (outer - d) / (outer - inner);
+          const c = (d <= inner ? 1 : d >= outer ? 0 : (outer - d) / (outer - inner)) * opMul;
           const mi = (y - y0) * w + (x - x0);
           if (c > mask[mi]) mask[mi] = c;
         }
@@ -651,11 +1065,14 @@ export class Canvas {
     }
     const out = new Float32Array(4);
     const lock = !!this.layers[this.active].alphaLock;
+    const sel = this.selection;
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
-        const mi = y * w + x, c = Math.min(1, mask[mi]);
-        if (c <= 0) continue;
+        const mi = y * w + x;
         const px = x0 + x, py = y0 + y;
+        let c = Math.min(1, mask[mi]);
+        if (sel) c *= sel[py * W + px];
+        if (c <= 0) continue;
         const i = (py * W + px) * 4;
         if (lock && src[i + 3] === 0) continue;
         if (!sample(px, py, mi, out)) continue;
@@ -871,24 +1288,28 @@ export class Canvas {
     }
   }
 
-  /** Flood fill the contiguous region around (x, y) whose color is within tolerance (0..255) of the seed. */
-  floodFill(x, y, color, tolerance = 0, opacity = 1) {
+  /** Flood fill the contiguous region around (x, y) within tolerance, optionally sampling a reference layer/composite and expanding edges. */
+  floodFill(x, y, color, tolerance = 0, opacity = 1, { sampleData = null, expand = 0 } = {}) {
     x = Math.floor(x); y = Math.floor(y);
-    const seed = this.getPixel(x, y);
     const { width: W, height: H, data: d } = this;
+    const ref = sampleData || d;
+    const seed = this.getPixel(x, y, ref);
     const lock = !!this.layers[this.active].alphaLock;
+    const sel = this.selection;
     const match = (p) => {
       const i = p * 4;
-      return Math.abs(d[i] - seed[0]) <= tolerance && Math.abs(d[i + 1] - seed[1]) <= tolerance &&
-        Math.abs(d[i + 2] - seed[2]) <= tolerance && Math.abs(d[i + 3] - seed[3]) <= tolerance;
+      return Math.abs(ref[i] - seed[0]) <= tolerance && Math.abs(ref[i + 1] - seed[1]) <= tolerance &&
+        Math.abs(ref[i + 2] - seed[2]) <= tolerance && Math.abs(ref[i + 3] - seed[3]) <= tolerance;
     };
     const seen = new Uint8Array(W * H);
+    const inRegion = new Uint8Array(W * H);
     const region = [];
     const stack = [y * W + x];
     seen[y * W + x] = 1;
     while (stack.length) {
       const p = stack.pop();
       if (!match(p)) continue;
+      inRegion[p] = 1;
       region.push(p);
       const px = p % W, py = (p / W) | 0;
       if (px > 0 && !seen[p - 1]) { seen[p - 1] = 1; stack.push(p - 1); }
@@ -896,12 +1317,33 @@ export class Canvas {
       if (py > 0 && !seen[p - W]) { seen[p - W] = 1; stack.push(p - W); }
       if (py < H - 1 && !seen[p + W]) { seen[p + W] = 1; stack.push(p + W); }
     }
-    // Replace (not composite) for an opaque fill so the region becomes exactly the chosen color, unless alphaLock is on.
+    // Optional anti-alias halo expansion (1..8 px) for clean ColorDrop coloring under lineart layers.
+    const expSteps = Math.max(0, Math.min(8, Math.round(+expand || 0)));
+    if (expSteps > 0 && region.length) {
+      let frontier = region.slice();
+      for (let step = 0; step < expSteps; step++) {
+        const next = [];
+        for (const p of frontier) {
+          const px = p % W, py = (p / W) | 0;
+          const tryAdd = (q) => { if (!inRegion[q]) { inRegion[q] = 1; region.push(q); next.push(q); } };
+          if (px > 0) tryAdd(p - 1);
+          if (px < W - 1) tryAdd(p + 1);
+          if (py > 0) tryAdd(p - W);
+          if (py < H - 1) tryAdd(p + W);
+        }
+        frontier = next;
+        if (!frontier.length) break;
+      }
+    }
+    // Replace (not composite) for an opaque fill so the region becomes exactly the chosen color, unless alphaLock or selection is active.
+    let written = 0;
     for (const p of region) {
-      if (!lock && opacity >= 1) d.set(color, p * 4);
+      if (sel && sel[p] <= 0) continue;
+      written++;
+      if (!lock && opacity >= 1 && (!sel || sel[p] >= 1)) d.set(color, p * 4);
       else this.blend(p * 4, color, opacity, false);
     }
-    return region.length;
+    return written;
   }
 
   /** Nearest-neighbour upscaled copy for viewing small (pixel-art) canvases. */
@@ -923,10 +1365,22 @@ export class Canvas {
     const eat = (x, y) => { if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y; };
     for (const op of srcLayer.ops || []) {
       if (op.strokes) for (const s of op.strokes) for (const [x, y] of s) eat(x, y);
-      if (op.shape === 'ellipse' || op.shape === 'arc') { const { cx, cy, rx, ry = rx } = op.args; eat(cx - rx, cy - ry); eat(cx + rx, cy + ry); }
-      else if (op.shape === 'rectangle' || op.shape === 'rounded_rectangle') { const { x, y, width, height } = op.args; eat(x, y); eat(x + width, y + height); }
-      else if (op.shape === 'polygon') for (const [x, y] of op.args.points) eat(x, y);
-      if (op.type === 'fill' || op.type === 'text') eat(op.x, op.y);
+      if (op.shape && op.args) {
+        if (op.args.angle) {
+          const g = shapeGeometry(op.shape, op.args, op.args.points);
+          for (const [x, y] of g.outline) eat(x, y);
+        } else if (op.shape === 'ellipse' || op.shape === 'arc') {
+          const { cx, cy, rx, ry = rx } = op.args; eat(cx - rx, cy - ry); eat(cx + rx, cy + ry);
+        } else if (op.shape === 'rectangle' || op.shape === 'rounded_rectangle') {
+          const { x, y, width, height } = op.args; eat(x, y); eat(x + width, y + height);
+        } else if (op.shape === 'polygon') {
+          for (const [x, y] of op.args.points) eat(x, y);
+        }
+      }
+      if (op.type === 'fill') eat(op.x, op.y);
+      if (op.type === 'text') {
+        for (const [x, y] of layoutText(op).corners) eat(x, y);
+      }
       if (op.type === 'gradient' && op.shape) {
         const g = shapeGeometry(op.shape, op.shapeArgs, op.shapeArgs?.points);
         for (const [x, y] of g.outline) eat(x, y);
@@ -943,20 +1397,24 @@ export class Canvas {
   /** Re-render a list of held brush/shape operations onto a fresh pixel buffer for layer index (no undo side-effects). */
   replayOps(index, ops) {
     const prev = this.active, target = this.layers[index];
+    const savedLock = !!target.alphaLock;
     const data = new Uint8ClampedArray(this.width * this.height * 4);
     if (target.paper && target.paper[3] > 0) for (let i = 0; i < data.length; i += 4) data.set(target.paper, i);
     this.layers[index] = { ...target, data, ops };
     this.active = index;
     try {
       for (const op of ops) {
+        if (!!this.layers[index].alphaLock !== !!op.alphaLock) {
+          this.layers[index] = { ...this.layers[index], alphaLock: !!op.alphaLock };
+        }
         if (op.type === 'stroke') {
           op.strokes.forEach((pts, k) => this.stroke(pts, op.brush, op.color, op.seeds?.[k]));
         } else if (op.type === 'shape') {
           const g = shapeGeometry(op.shape, op.args, op.args.points);
           if (op.fill) this.fillShapeGeometry(g, op.color, op.brush.opacity, !!op.erase);
-          if (op.outline) this.stroke(g.outline, op.brush, op.color, op.seed);
+          if (op.outline) this.stroke(g.outline, op.outlineBrush || op.brush, op.outlineColor || op.color, op.seed);
         } else if (op.type === 'fill') {
-          this.floodFill(op.x, op.y, op.erase ? this.eraseColor() : op.color, op.tolerance ?? 0);
+          this.floodFill(op.x, op.y, op.erase ? this.eraseColor() : op.color, op.tolerance ?? 0, op.opacity ?? 1, { expand: op.expand ?? 0 });
         } else if (op.type === 'erase') {
           if (op.shape) {
             const g = shapeGeometry(op.shape, op.args, op.args.points);
@@ -972,13 +1430,18 @@ export class Canvas {
         }
       }
     } finally {
+      const cur = this.layers[index];
+      if (savedLock) this.layers[index] = { ...cur, alphaLock: true };
+      else { const { alphaLock: _al, ...rest } = cur; this.layers[index] = rest; }
       this.active = prev;
     }
   }
 
   /** Transform one layer in place: re-strokes held brush ops cleanly, or warps/wraps pixels when ops are empty or raster-only. */
-  transformLayer(index, { dx = 0, dy = 0, scaleX = 1, scaleY = 1, rotate = 0, anchor, wrap = false, opacity } = {}, srcLayer = this.layers[index]) {
-    if ([dx, dy, scaleX, scaleY, rotate].some((v) => !Number.isFinite(+v))) throw new Error('dx, dy, scaleX, scaleY and rotate must be finite numbers');
+  transformLayer(index, { dx = 0, dy = 0, scaleX = 1, scaleY = 1, flipX = false, flipY = false, rotate = 0, anchor, wrap = false, opacity } = {}, srcLayer = this.layers[index]) {
+    const sx = flipX ? -(+scaleX) : +scaleX;
+    const sy = flipY ? -(+scaleY) : +scaleY;
+    if ([dx, dy, sx, sy, rotate].some((v) => !Number.isFinite(+v))) throw new Error('dx, dy, scaleX, scaleY and rotate must be finite numbers');
     const dst = this.layers[index], nextOpacity = opacity != null ? clamp01(opacity) : dst.opacity;
     if (wrap) {
       const data = shiftPixels(layerPixels(srcLayer), this.width, this.height, +dx, +dy, true, dst.paper);
@@ -988,14 +1451,14 @@ export class Canvas {
     const b = this.layerBounds(index, srcLayer);
     const [ax, ay] = Array.isArray(anchor) && anchor.length >= 2 ? [+anchor[0], +anchor[1]] : [b.cx, b.cy];
     if (srcLayer.ops?.length) {
-      const ops = transformOps(srcLayer.ops, { dx: +dx, dy: +dy, scaleX: +scaleX, scaleY: +scaleY, rotate: +rotate, ax, ay });
+      const ops = transformOps(srcLayer.ops, { dx: +dx, dy: +dy, scaleX: sx, scaleY: sy, rotate: +rotate, ax, ay });
       this.layers[index] = { ...dst, opacity: nextOpacity };
       this.replayOps(index, ops);
       return;
     }
-    const data = (+rotate === 0 && +scaleX === 1 && +scaleY === 1)
+    const data = (+rotate === 0 && sx === 1 && sy === 1)
       ? shiftPixels(layerPixels(srcLayer), this.width, this.height, +dx, +dy, false, dst.paper)
-      : warpPixels(layerPixels(srcLayer), this.width, this.height, { dx: +dx, dy: +dy, scaleX: +scaleX, scaleY: +scaleY, rotate: +rotate, ax, ay }, dst.paper);
+      : warpPixels(layerPixels(srcLayer), this.width, this.height, { dx: +dx, dy: +dy, scaleX: sx, scaleY: sy, rotate: +rotate, ax, ay }, dst.paper);
     this.layers[index] = { ...dst, opacity: nextOpacity, data, ops: [] };
   }
 }
@@ -1065,37 +1528,78 @@ function shiftPixels(src, W, H, dx, dy, wrap, paper) {
 function transformOps(ops, { dx, dy, scaleX, scaleY, rotate, ax, ay }) {
   const rad = (rotate * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
   const sizeScale = Math.sqrt(Math.max(0.01, Math.abs(scaleX * scaleY)));
-  const pt = ([x, y]) => {
-    const ux = (x - ax) * scaleX, uy = (y - ay) * scaleY;
-    return [+(ax + ux * cos - uy * sin + dx).toFixed(2), +(ay + ux * sin + uy * cos + dy).toFixed(2)];
+  const mirrored = scaleX * scaleY < 0;
+  const pt = (p) => {
+    const ux = (p[0] - ax) * scaleX, uy = (p[1] - ay) * scaleY;
+    const nx = +(ax + ux * cos - uy * sin + dx).toFixed(2);
+    const ny = +(ay + ux * sin + uy * cos + dy).toFixed(2);
+    return p.length >= 3 ? [nx, ny, p[2]] : [nx, ny];
   };
-  const scaleBrush = (b) => ({ ...b, size: Math.max(1, +(b.size * sizeScale).toFixed(2)), ...(b.tip === 'flat' && rotate ? { angle: (b.angle ?? 45) + rotate } : {}) });
+  const scaleBrush = (b) => ({
+    ...b,
+    size: Math.max(1, +(b.size * sizeScale).toFixed(2)),
+    ...(b.tip === 'flat' && (rotate || mirrored) ? { angle: (mirrored ? -(b.angle ?? 45) : (b.angle ?? 45)) + rotate } : {}),
+  });
+  const mirrorAngle = (a) => {
+    if (scaleX < 0 && scaleY < 0) return a + 180;
+    if (scaleX < 0) return 180 - a;
+    if (scaleY < 0) return -a;
+    return a;
+  };
   const mapShape = (shape, args) => {
     if (shape === 'polygon') return { shape: 'polygon', args: { ...args, points: args.points.map(pt), angle: 0 } };
     if (shape === 'rectangle' || shape === 'rounded_rectangle') {
       const cx = args.x + args.width / 2, cy = args.y + args.height / 2;
       const [ncx, ncy] = pt([cx, cy]);
       const nw = +(Math.abs(args.width * scaleX)).toFixed(2), nh = +(Math.abs(args.height * scaleY)).toFixed(2);
-      const nextAngle = (args.angle || 0) + rotate;
+      const nextAngle = (mirrored ? -(args.angle || 0) : (args.angle || 0)) + rotate;
       return { shape, args: { ...args, x: +(ncx - nw / 2).toFixed(2), y: +(ncy - nh / 2).toFixed(2), width: nw, height: nh,
         ...(args.radius != null && { radius: +(args.radius * sizeScale).toFixed(2) }), ...(nextAngle && { angle: nextAngle }) } };
     }
     if (shape === 'arc') {
       const [ncx, ncy] = pt([args.cx, args.cy]);
+      let sa = args.startAngle ?? 0, ea = args.endAngle ?? 180;
+      if (scaleX < 0 || scaleY < 0) {
+        const na = mirrorAngle(sa), nb = mirrorAngle(ea);
+        sa = na; ea = nb;
+      }
+      const nextAngle = (mirrored ? -(args.angle || 0) : (args.angle || 0)) + rotate;
       return { shape: 'arc', args: { ...args, cx: ncx, cy: ncy, rx: Math.max(0.5, +(Math.abs(args.rx * scaleX)).toFixed(2)),
-        ry: Math.max(0.5, +(Math.abs((args.ry ?? args.rx) * scaleY)).toFixed(2)), angle: (args.angle || 0) + rotate } };
+        ry: Math.max(0.5, +(Math.abs((args.ry ?? args.rx) * scaleY)).toFixed(2)), startAngle: sa, endAngle: ea, angle: nextAngle } };
     }
     const { cx, cy, rx, ry } = args;
     const [ncx, ncy] = pt([cx, cy]);
-    const nextAngle = (args.angle || 0) + rotate;
+    const nextAngle = (mirrored ? -(args.angle || 0) : (args.angle || 0)) + rotate;
     return { shape: 'ellipse', args: { cx: ncx, cy: ncy, rx: Math.max(0.5, +(Math.abs(rx * scaleX)).toFixed(2)),
       ry: Math.max(0.5, +(Math.abs(ry * scaleY)).toFixed(2)), ...(nextAngle && { angle: nextAngle }) } };
   };
   return ops.map((op) => {
-    if (op.type === 'stroke') return { ...op, brush: scaleBrush(op.brush), strokes: op.strokes.map((s) => s.map(pt)) };
-    if (op.type === 'shape') return { ...op, ...mapShape(op.shape, op.args), brush: scaleBrush(op.brush) };
+    if (op.type === 'stroke') {
+      return {
+        ...op,
+        brush: scaleBrush(op.brush),
+        strokes: op.strokes.map((s) => s.map(pt)),
+        ...(op.rawStrokes && { rawStrokes: op.rawStrokes.map((s) => s.map(pt)) }),
+      };
+    }
+    if (op.type === 'shape') {
+      return {
+        ...op,
+        ...mapShape(op.shape, op.args),
+        brush: scaleBrush(op.brush),
+        ...(op.outlineBrush && { outlineBrush: scaleBrush(op.outlineBrush) }),
+      };
+    }
     if (op.type === 'fill') { const [nx, ny] = pt([op.x, op.y]); return { ...op, x: Math.round(nx), y: Math.round(ny) }; }
-    if (op.type === 'erase') return { ...op, brush: scaleBrush(op.brush), ...(op.shape ? mapShape(op.shape, op.args) : {}), ...(op.strokes ? { strokes: op.strokes.map((s) => s.map(pt)) } : {}) };
+    if (op.type === 'erase') {
+      return {
+        ...op,
+        brush: scaleBrush(op.brush),
+        ...(op.shape ? mapShape(op.shape, op.args) : {}),
+        ...(op.strokes ? { strokes: op.strokes.map((s) => s.map(pt)) } : {}),
+        ...(op.rawStrokes ? { rawStrokes: op.rawStrokes.map((s) => s.map(pt)) } : {}),
+      };
+    }
     if (op.type === 'gradient') {
       const next = { ...op };
       if (op.type === 'gradient' && op.gradientType === 'radial') {

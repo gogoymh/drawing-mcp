@@ -135,7 +135,7 @@ test('drawing replies hint at unread feedback until it is read', async () => {
     const quiet = await c.call('select_color', { color: 'red' });
     assert.doesNotMatch(quiet.content[0].text, /get_feedback/);
     await post({ x: 1, y: 1, comment: 'too pale' });
-    const loud = await c.call('draw_shape', { shape: 'rectangle', x: 0, y: 0, width: 5, height: 5 });
+    const loud = await c.call('stroke', { points: [[0, 0], [5, 5]] });
     assert.match(loud.content.at(-1).text, /1 new comment\(s\).*get_feedback/);
     const view = await c.call('view_canvas');
     assert.match(view.content.at(-1).text, /get_feedback/);

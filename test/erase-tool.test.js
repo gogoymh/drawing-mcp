@@ -13,7 +13,7 @@ test('erase tool removes a path, a shape and a whole layer, and keeps the select
     await c.call('new_canvas', { width: 60, height: 60, subject: 'erase' });
     await c.call('select_brush', { brush: 'watercolor', size: 7 });
     await c.call('select_color', { color: 'red' });
-    await c.call('draw_shape', { shape: 'rectangle', x: 0, y: 0, width: 60, height: 60 });
+    await c.call('fill', { x: 0, y: 0 });
     await c.call('select_color', { color: '#ff0000' });
     const before = await current(c);
 
@@ -51,7 +51,7 @@ test('erase works on another layer without changing the active one, and says whe
     await c.call('new_canvas', { width: 30, height: 30, subject: 'layers' });
     await c.call('add_layer', { name: 'ink' });
     await c.call('select_color', { color: 'red' });
-    await c.call('draw_shape', { shape: 'rectangle', x: 0, y: 0, width: 30, height: 30 });
+    await c.call('fill', { x: 0, y: 0 });
     await c.call('add_layer', { name: 'top' });
     const miss = await c.call('erase', { points: [[15, 15]], size: 10 });
     assert.ok(!miss.isError);
@@ -73,15 +73,15 @@ test('erase works on another layer without changing the active one, and says whe
   } finally { c.close(); }
 });
 
-test('with an eraser brush selected, draw_shape erases the shape', async () => {
+test('with an eraser brush selected, stroke erases along the path', async () => {
   const c = await connect();
   try {
     await c.call('new_canvas', { width: 20, height: 20, subject: 'x' });
     await c.call('select_color', { color: 'red' });
-    await c.call('draw_shape', { shape: 'rectangle', x: 0, y: 0, width: 20, height: 20 });
-    await c.call('select_brush', { brush: 'eraser' });
-    const r = await c.call('draw_shape', { shape: 'ellipse', cx: 10, cy: 10, rx: 4, ry: 4 });
-    assert.match(say(r), /Erased ellipse/);
+    await c.call('fill', { x: 0, y: 0 });
+    await c.call('select_brush', { brush: 'eraser', size: 8 });
+    const r = await c.call('stroke', { points: [[10, 10]] });
+    assert.ok(!r.isError, say(r));
     assert.deepEqual(await c.pixel(10, 10), CLEAR);
     assert.deepEqual(await c.pixel(1, 1), RED);
   } finally { c.close(); }

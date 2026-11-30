@@ -30,19 +30,21 @@ const [W, H] = size, s = Math.min(W, H) / 256;
 const hue = [...subject].reduce((a, c) => a + c.charCodeAt(0), 0) % 3; // vary the sky a little per query
 await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'scripted-agent', version: '1' } });
 await call('new_canvas', { width: W, height: H, subject, background: ['sky', '#ffb36b', '#9fd3ff'][hue] });
-await call('select_color', { color: '#5cb85c' });
-await call('draw_shape', { shape: 'rectangle', x: 0, y: H * 0.65, width: W, height: H * 0.35 });
+await call('draw_gradient', { type: 'linear', from: '#5cb85c', to: '#449d44', x0: 0, y0: H * 0.65, x1: 0, y1: H, shape: 'rectangle', x: 0, y: H * 0.65, width: W, height: H * 0.35 });
 await call('select_color', { color: 'yellow' });
-await call('draw_shape', { shape: 'ellipse', cx: W * 0.8, cy: H * 0.2, rx: 22 * s, ry: 22 * s });
+await call('select_brush', { brush: 'pen', size: 44 * s });
+await call('stroke', { points: [[W * 0.8, H * 0.2]] });
 await call('select_brush', { brush: 'pen', size: 3 * s });
 await call('stroke', { strokes: Array.from({ length: 8 }, (_, i) => {
   const a = (i / 8) * 2 * Math.PI;
   return [[W * 0.8 + Math.cos(a) * 28 * s, H * 0.2 + Math.sin(a) * 28 * s], [W * 0.8 + Math.cos(a) * 38 * s, H * 0.2 + Math.sin(a) * 38 * s]];
 }) });
 await call('select_color', { color: 'brown' });
-await call('draw_shape', { shape: 'rectangle', x: W * 0.2, y: H * 0.45, width: 12 * s, height: H * 0.22 });
+await call('select_brush', { brush: 'pen', size: 12 * s });
+await call('stroke', { points: [[W * 0.2 + 6 * s, H * 0.48], [W * 0.2 + 6 * s, H * 0.66]] });
 await call('select_color', { color: 'green' });
-await call('draw_shape', { shape: 'ellipse', cx: W * 0.2 + 6 * s, cy: H * 0.42, rx: 30 * s, ry: 26 * s });
+await call('select_brush', { brush: 'brush', size: 54 * s, hardness: 0.7 });
+await call('stroke', { points: [[W * 0.2 - 4 * s, H * 0.42], [W * 0.2 + 16 * s, H * 0.42]] });
 await call('select_color', { color: 'white' });
 await call('select_brush', { brush: 'brush', size: 14 * s });
 await call('stroke', { strokes: [[[W * 0.35, H * 0.18], [W * 0.5, H * 0.16], [W * 0.6, H * 0.19]], [[W * 0.4, H * 0.24], [W * 0.55, H * 0.23]]] });

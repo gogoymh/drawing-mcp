@@ -152,11 +152,11 @@ test('card history: a folded History shows each round crops, reply and reason', 
   try {
     await post('feedback', { x: 10, y: 10, width: 10, height: 6, comment: 'make this red' });
     await c.call('select_color', { color: 'red' });
-    await c.call('draw_shape', { shape: 'rectangle', x: 10, y: 10, width: 10, height: 6 });
+    await c.call('stroke', { points: [[12, 13], [17, 13]], brush: 'pixel', size: 4 });
     await c.call('resolve_feedback', { ids: [1], reply: 'Red' });
     await post('feedback/1/reopen', { reason: 'Blue instead' });
     await c.call('select_color', { color: 'blue' });
-    await c.call('draw_shape', { shape: 'rectangle', x: 10, y: 10, width: 10, height: 6 });
+    await c.call('stroke', { points: [[12, 13], [17, 13]], brush: 'pixel', size: 4 });
     await c.call('resolve_feedback', { ids: [1], reply: 'Blue' });
     assert.deepEqual(at(await png('feedback/1/1/before.png'), 6, 5), [255, 255, 255], 'round 1 before');
     assert.deepEqual(at(await png('feedback/1/1/after.png'), 6, 5), [255, 0, 0], 'round 1 after');

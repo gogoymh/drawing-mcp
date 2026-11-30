@@ -21,7 +21,7 @@ test('resolve_feedback stores before and after crops of the comment area', async
     await post('feedback', { x: 10, y: 10, width: 10, height: 6, comment: 'make this red' });
     assert.equal(await png('feedback/1/after.png'), 404, 'no after crop before resolve');
     await c.call('select_color', { color: 'red' });
-    await c.call('draw_shape', { shape: 'rectangle', x: 10, y: 10, width: 10, height: 6 });
+    await c.call('stroke', { points: [[12, 13], [17, 13]], brush: 'pixel', size: 4 });
     const r = await c.call('resolve_feedback', { ids: [1], reply: 'Painted it red' });
     assert.ok(!r.isError);
     const f = (await list()).feedback[0];

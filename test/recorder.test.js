@@ -13,7 +13,7 @@ test('DRAWING_MCP_RECORD writes a PNG frame per drawing step and a call log', as
     await c.call('new_canvas', { width: 40, height: 30, subject: 'test', background: 'white' });
     await c.call('select_color', { color: 'red' });
     await c.call('stroke', { strokes: [[[2, 2], [30, 2]], [[2, 10], [30, 10]], [[2, 20], [30, 20]]] }); // 3 frames
-    await c.call('draw_shape', { shape: 'ellipse', cx: 20, cy: 15, rx: 5, ry: 5 });
+    await c.call('draw_gradient', { from: '#ff0000', to: '#ff8800', shape: 'ellipse', cx: 20, cy: 15, rx: 5, ry: 5 });
     await c.call('view_canvas', {}); // logged, no frame
     await c.call('fill', { x: 999, y: 999 }); // fails: logged, no frame
     await c.call('undo');
@@ -25,7 +25,7 @@ test('DRAWING_MCP_RECORD writes a PNG frame per drawing step and a call log', as
     const second = decodePNG(readFileSync(join(dir, 'frames', frames[1])));
     assert.notDeepEqual([...second.data], [...first.data]); // first stroke shows up alone
     const calls = readFileSync(join(dir, 'calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-    assert.deepEqual(calls.map((e) => e.tool), ['new_canvas', 'select_color', 'stroke', 'draw_shape', 'view_canvas', 'fill', 'undo']);
+    assert.deepEqual(calls.map((e) => e.tool), ['new_canvas', 'select_color', 'stroke', 'draw_gradient', 'view_canvas', 'fill', 'undo']);
     assert.equal(calls[2].frame, 4);
     assert.equal(calls[2].args.strokes.length, 3);
     assert.equal(calls[5].ok, false);

@@ -13,7 +13,7 @@ export function frameDurationsMs(count, fps) {
 }
 
 /**
- * Write RGBA frames as an animated WebP preserving alpha transparency (KakaoTalk emoticons, stickers, web).
+ * Write RGBA frames as an animated WebP preserving alpha transparency (animated stickers, emoticons, web).
  * @param {string} out output path; written to a temp file next to it, then renamed
  * @param {{ width: number, height: number, fps: number, frames: Array<() => ArrayLike<number>>,
  *   loops?: number, quality?: number, log?: (m: string) => void, img2webp?: string }} o

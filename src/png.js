@@ -130,7 +130,7 @@ export function decodePNG(buf) {
         const b = y > 0 ? out[row - stride + x] : 0;
         const c = x >= 4 && y > 0 ? out[row - stride + x - 4] : 0;
         const v = raw[src + x];
-        out[row + x] = f === 1 ? v + a : f === 2 ? v + b : f === 3 ? v + ((a + b) >> 1) : v + paeth(a, b, c);
+        out[row + x] = (f === 1 ? v + a : f === 2 ? v + b : f === 3 ? v + ((a + b) >> 1) : v + paeth(a, b, c)) & 0xff;
       }
     }
     return { width, height, data: out };

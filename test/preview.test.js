@@ -44,7 +44,7 @@ test('new_canvas returns a live preview page that tracks the drawing', async () 
 
     await c.call('add_layer', { name: 'sun' });
     await c.call('select_color', { color: 'yellow' });
-    await c.call('draw_shape', { shape: 'ellipse', cx: 10, cy: 10, rx: 6, ry: 6 });
+    await c.call('stroke', { points: [[10, 10]], brush: 'pen', size: 12 });
     const pushed = await waitForRev(reader, (v) => v >= before.rev + 3);
     reader.cancel();
 

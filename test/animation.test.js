@@ -52,13 +52,13 @@ test('draw and edit animation frames through MCP', async () => {
     }
     // Frame 1: red dot on the background layer.
     await c.call('select_color', { color: '#ff0000' });
-    ok(await c.call('draw_shape', { shape: 'rectangle', x: 0, y: 0, width: 4, height: 4 }));
+    ok(await c.call('stroke', { points: [[2, 2]], brush: 'pixel', size: 4 }));
     // Frame 2 starts as a copy of frame 1, then gets its own layer and pixels.
     assert.match(ok(await c.call('select_frame', { frame: 2, copyFrom: 1 })), /frame 2\/30/);
     assert.deepEqual(await c.pixel(1, 1), [255, 0, 0, 255], 'copied pixels');
     ok(await c.call('add_layer', { name: 'ball' }));
     await c.call('select_color', { color: '#0000ff' });
-    ok(await c.call('draw_shape', { shape: 'rectangle', x: 8, y: 8, width: 4, height: 4 }));
+    ok(await c.call('stroke', { points: [[10, 10]], brush: 'pixel', size: 4 }));
     ok(await c.call('erase', { shape: 'rectangle', x: 0, y: 0, width: 4, height: 4, layer: 'Background' }));
     assert.deepEqual(await c.pixel(1, 1), [0, 0, 0, 0]);
     assert.deepEqual(await c.pixel(9, 9, 'ball'), [0, 0, 255, 255]);
@@ -88,7 +88,7 @@ test('export numbered RGBA PNG frames', async () => {
     for (let f = 1; f <= 24; f++) {
       ok(await c.call('select_frame', { frame: f }));
       await c.call('select_color', { color: `rgba(${f * 10}, 0, 0, 0.5)` });
-      ok(await c.call('draw_shape', { shape: 'rectangle', x: 0, y: 0, width: 1, height: 1 }));
+      ok(await c.call('stroke', { points: [[0, 0]], brush: 'pixel', size: 1 }));
     }
     const out = join(dir, 'frames');
     assert.match(ok(await c.call('save_frames', { directory: out })), /Saved 24 numbered PNGs/);
@@ -115,7 +115,7 @@ test('export looping APNG at 24 and 30 fps', async () => {
       for (let f = 1; f <= fps; f++) {
         ok(await c.call('select_frame', { frame: f }));
         await c.call('select_color', { color: `rgba(0, ${f * 8}, 0, 0.5)` });
-        ok(await c.call('draw_shape', { shape: 'rectangle', x: f % 10, y: 0, width: 1, height: 1 }));
+        ok(await c.call('stroke', { points: [[f % 10, 0]], brush: 'pixel', size: 1 }));
       }
       const out = join(dir, `a${fps}.png`);
       assert.match(ok(await c.call('save_animation', { path: out })), new RegExp(`${fps} frames at ${fps} fps`));
@@ -147,10 +147,10 @@ test('preview the selected frame and play the animation', async () => {
     assert.match(html, /id="play"/);
     assert.match(html, /animation\.png/);
     await c.call('select_color', { color: '#ff0000' });
-    ok(await c.call('draw_shape', { shape: 'rectangle', x: 0, y: 0, width: 12, height: 12 }));
+    ok(await c.call('fill', { x: 0, y: 0 }));
     ok(await c.call('select_frame', { frame: 5 }));
     await c.call('select_color', { color: '#00ff00' });
-    ok(await c.call('draw_shape', { shape: 'rectangle', x: 0, y: 0, width: 12, height: 12 }));
+    ok(await c.call('fill', { x: 0, y: 0 }));
     const s = await (await fetch(url + 'state')).json();
     assert.deepEqual(s.animation, { frame: 5, frameCount: 24, fps: 24 });
     const shown = decodePNG(Buffer.from(await (await fetch(url + 'canvas.png')).arrayBuffer()));
@@ -189,7 +189,7 @@ test('return to a single canvas with PNG and timelapse', async () => {
     assert.equal(s.animation, undefined);
     assert.equal((await fetch(url + 'animation.png')).status, 404);
     await c.call('select_color', { color: '#0000ff' });
-    ok(await c.call('draw_shape', { shape: 'rectangle', x: 0, y: 0, width: 8, height: 16 }));
+    ok(await c.call('stroke', { points: [[4, 0], [4, 15]], brush: 'pixel', size: 8 }));
     ok(await c.call('save_canvas', { path: join(dir, 'pic.png') }));
     const png = decodePNG(readFileSync(join(dir, 'pic.png')));
     assert.equal(png.width, 16);

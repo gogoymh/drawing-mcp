@@ -8,11 +8,10 @@ test('erasing an upper layer reveals the picture below; erasing the background g
   const c = await connect();
   try {
     await c.call('new_canvas', { width: 40, height: 40, subject: 'paper', background: 'white' });
-    await c.call('select_color', { color: 'sky' });
-    await c.call('draw_shape', { shape: 'rectangle', x: 0, y: 0, width: 40, height: 20 }); // sky on the background layer
+    await c.call('draw_gradient', { from: 'sky', to: 'sky', shape: 'rectangle', x: 0, y: 0, width: 40, height: 20 }); // sky on the background layer
     await c.call('add_layer', { name: 'detail' });
     await c.call('select_color', { color: 'red' });
-    await c.call('draw_shape', { shape: 'rectangle', x: 0, y: 0, width: 40, height: 40 });
+    await c.call('fill', { x: 0, y: 0 });
 
     await c.call('erase', { points: [[10, 10], [30, 10]], size: 6 });
     assert.deepEqual(await c.pixel(20, 10, 'detail'), [0, 0, 0, 0], 'upper layer becomes transparent');
@@ -45,7 +44,7 @@ test('on a transparent canvas the eraser clears to transparent', async () => {
   try {
     await c.call('new_canvas', { width: 20, height: 20, subject: 'clear' });
     await c.call('select_color', { color: 'red' });
-    await c.call('draw_shape', { shape: 'rectangle', x: 0, y: 0, width: 20, height: 20 });
+    await c.call('fill', { x: 0, y: 0 });
     await c.call('erase', { points: [[10, 10]], size: 6 });
     assert.deepEqual(await c.pixel(10, 10), [0, 0, 0, 0]);
     assert.deepEqual(await c.pixel(1, 1), RED);

@@ -25,8 +25,7 @@ test('a 1440x2560 animation of 120 frames keeps frame and timelapse pixels under
   const board = new DrawingBoard();
   ok(await board.call('new_animation', { width: W, height: H, frames: FRAMES, fps: 24, background: '#0b1b3a' }));
   ok(await board.call('add_layer', { name: 'sea' }));
-  await board.call('select_color', { color: 'rgba(40, 120, 200, 0.5)' });
-  ok(await board.call('draw_shape', { shape: 'rectangle', x: 0, y: H / 2, width: W, height: H / 2 }));
+  ok(await board.call('draw_gradient', { from: 'rgba(40, 120, 200, 0.5)', to: 'rgba(40, 120, 200, 0.5)', shape: 'rectangle', x: 0, y: H / 2, width: W, height: H / 2 }));
   ok(await board.call('add_layer', { name: 'fish' }));
   await board.call('select_brush', { brush: 'brush', size: 60 });
   let peak = 0;
@@ -35,8 +34,9 @@ test('a 1440x2560 animation of 120 frames keeps frame and timelapse pixels under
     ok(await board.call('select_layer', { layer: 'fish' }));
     if (f > 1) ok(await board.call('erase', { all: true }));
     const x = 100 + (f / FRAMES) * (W - 200), y = H * 0.4 + Math.sin(f / 6) * 300;
-    await board.call('select_color', { color: `rgb(${(f * 2) % 255}, 180, 120)` });
-    ok(await board.call('draw_shape', { shape: 'ellipse', cx: x, cy: y, rx: 160, ry: 90 }));
+    const fishCol = `rgb(${(f * 2) % 255}, 180, 120)`;
+    await board.call('select_color', { color: fishCol });
+    ok(await board.call('draw_gradient', { from: fishCol, to: fishCol, opacity: 0.9, shape: 'ellipse', cx: x, cy: y, rx: 160, ry: 90 }));
     ok(await board.call('stroke', { strokes: [[[x - 160, y], [x - 300, y - 80]], [[x - 160, y], [x - 300, y + 80]]] }));
     if (f % 10 === 0) peak = Math.max(peak, pixelBytes(board));
   }

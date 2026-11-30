@@ -12,7 +12,7 @@ test('layers: add, select, hide and merge', async () => {
     const added = await c.call('add_layer', { name: 'details' });
     assert.ok(!added.isError, added.content[0].text);
     assert.match(added.content[0].text, /▶ 1: details/);
-    await c.call('draw_shape', { shape: 'rectangle', x: 10, y: 10, width: 10, height: 10 });
+    await c.call('stroke', { points: [[15, 15]], brush: 'pixel', size: 10 });
     assert.deepEqual(await c.pixel(15, 15), RED, 'composite shows the upper layer');
     assert.deepEqual(await c.pixel(15, 15, 'Background'), WHITE, 'painting went to the active layer only');
 
@@ -23,14 +23,14 @@ test('layers: add, select, hide and merge', async () => {
 
     await c.call('select_layer', { layer: 0 });
     await c.call('select_color', { color: 'blue' });
-    await c.call('draw_shape', { shape: 'rectangle', x: 0, y: 0, width: 40, height: 5 });
+    await c.call('stroke', { points: [[0, 2], [39, 2]], brush: 'pixel', size: 5 });
     assert.deepEqual(await c.pixel(15, 2), BLUE);
     assert.deepEqual(await c.pixel(15, 2, 'details'), [0, 0, 0, 0]);
 
     await c.call('select_layer', { layer: 'details' });
     await c.call('add_layer', { name: 'glaze', opacity: 0.5 }); // goes above the active layer
     await c.call('select_color', { color: 'black' });
-    await c.call('draw_shape', { shape: 'rectangle', x: 30, y: 30, width: 10, height: 10 });
+    await c.call('stroke', { points: [[35, 35]], brush: 'pixel', size: 10 });
     assert.deepEqual(await c.pixel(35, 35), [128, 128, 128, 255], 'layer opacity blends 50% black over white');
 
     const merged = await c.call('merge_layers', { layer: 'details' });

@@ -1,6 +1,7 @@
 // Live preview: a tiny local web page that shows the canvas while the agent paints.
 // GET /            the page (pushes updates over Server-Sent Events, no polling)
 // GET /canvas.png  the composited canvas (encoded on demand, cached per revision)
+// GET /canvas.svg  the layered vector SVG export (encoded on demand, cached per revision)
 // GET /animation.png  in animation mode, every frame as a looping APNG (cached per revision)
 // GET /state       { rev, width, height, subject, layers, brush, color }
 // GET /events      SSE stream: one "rev" event per change, one "feedback" event (unread count) per comment change
@@ -64,7 +65,7 @@ background:conic-gradient(var(--chk) 25%,var(--card) 0 50%,var(--chk) 0 75%,var(
 #play{display:none;margin-left:8px}#play.on{display:inline-block}#play.go{background:var(--acc);color:#fff}.playing #ov{pointer-events:none}
 @media (max-width:640px){main{flex-direction:column}aside{width:auto;border-left:0;border-top:1px solid var(--line)}#img{max-width:calc(100vw - 32px);max-height:60vh}#stage{padding:16px}}
 </style></head><body>
-<header id="hd"><span class="dot"></span><b>Drawing preview</b><span id="subj"></span><span id="meta">waiting for a canvas…</span><button id="play" title="Play every frame in a loop">Play</button></header>
+<header id="hd"><span class="dot"></span><b>Drawing preview</b><span id="subj"></span><span id="meta">waiting for a canvas…</span><a id="svgdl" href="canvas.svg" download="drawing.svg" style="display:none;margin-left:8px;font:600 12px system-ui;padding:6px 10px;border-radius:8px;background:var(--card);border:1px solid var(--line);color:var(--fg);text-decoration:none" title="Download layered vector SVG">SVG</a><button id="play" title="Play every frame in a loop">Play</button></header>
 <main><div id="stage"><div id="frame"><img id="img" alt="canvas"><div id="ov" title="Click a spot or drag a box to comment"></div>
 <div id="pop"><textarea id="txt" maxlength="500" placeholder="What should change here?"></textarea><div><button id="cancel">Cancel</button><button id="send" class="go">Send</button></div></div></div></div>
 <aside><h2 class="fb">Feedback <span id="badge" title="Comments the agent has not read yet"></span></h2><p id="hint">Click a spot or drag a box on the picture to comment.</p><ul id="fb"></ul>
@@ -77,7 +78,7 @@ await new Promise((ok)=>{const im=new Image();im.onload=im.onerror=()=>{$('img')
 $('play').classList.toggle('on',!!s.animation);$('play').classList.toggle('go',playing);$('play').textContent=playing?'Show frame':'Play';
 im.src=(playing?'animation.png':'canvas.png')+'?rev='+s.rev});
 const sc=Math.floor(512/Math.max(s.width,s.height));$('img').style.width=sc>1?s.width*sc+'px':'';$('img').style.imageRendering=sc>1?'pixelated':'auto';
-$('subj').textContent=s.subject?'· '+s.subject:'';$('meta').textContent=s.width+'×'+s.height+(s.animation?(playing?' · all '+s.animation.frameCount+' frames':' · frame '+s.animation.frame+'/'+s.animation.frameCount)+' · '+s.animation.fps+' fps':'')+' · rev '+s.rev;
+$('subj').textContent=s.subject?'· '+s.subject:'';$('meta').textContent=s.width+'×'+s.height+(s.animation?(playing?' · all '+s.animation.frameCount+' frames':' · frame '+s.animation.frame+'/'+s.animation.frameCount)+' · '+s.animation.fps+' fps':'')+(s.symmetry&&s.symmetry.mode!=='off'?' · sym:'+s.symmetry.mode:'')+(s.selection?' · selected':'')+' · rev '+s.rev;$('svgdl').style.display='inline-block';$('svgdl').href='canvas.svg?rev='+s.rev;
 $('layers').innerHTML=s.layers.map(l=>'<li class="'+(l.active?'on ':'')+(l.visible?'':'off')+'"><span></span><span></span></li>').join('');
 [...$('layers').children].forEach((li,i)=>{const l=s.layers[i];li.children[0].textContent=(l.clipToBelow?'↳ ':'')+l.name+(l.alphaLock?' [lock]':'')+(l.blendMode?' · '+l.blendMode:'');li.children[1].textContent=Math.round(l.opacity*100)+'%'});
 $('brush').innerHTML='<span id="sw"></span><span></span>';$('sw').style.background='rgba('+s.color.slice(0,3).join(',')+','+s.color[3]/255+')';
@@ -152,12 +153,13 @@ connect();
 export function startPreview({ board, log = () => {}, port = 0, host = '127.0.0.1' }) {
   const clients = new Set();
   let cache = { rev: -1, png: null };
+  let svgCache = { rev: -1, svg: null };
   let movie = { rev: -1, png: null };
 
   const state = () => {
     const c = board.canvas;
     return c
-      ? { rev: board.rev, width: c.width, height: c.height, subject: board.subject, layers: c.layerInfo(), brush: board.brushName, color: board.color, unread: board.unread(), ...(board.animation && { animation: board.animationInfo() }) }
+      ? { rev: board.rev, width: c.width, height: c.height, subject: board.subject, layers: c.layerInfo(), brush: board.brushName, color: board.color, symmetry: board.symmetry, selection: !!c.selection, unread: board.unread(), ...(board.animation && { animation: board.animationInfo() }) }
       : { rev: board.rev, unread: 0 };
   };
 
@@ -208,6 +210,15 @@ export function startPreview({ board, log = () => {}, port = 0, host = '127.0.0.
         log(`preview encoded rev ${board.rev} (${c.width}x${c.height}, ${cache.png.length} bytes) in ${Date.now() - t}ms`);
       }
       res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store', 'x-rev': String(cache.rev) }).end(cache.png);
+    } else if (path === '/canvas.svg') {
+      const c = board.canvas;
+      if (!c) { res.writeHead(404, { 'content-type': 'text/plain' }).end('No canvas yet'); return; }
+      if (svgCache.rev !== board.rev || !svgCache.svg) {
+        const t = Date.now();
+        svgCache = { rev: board.rev, svg: board.canvasSVG().svg };
+        log(`preview encoded SVG rev ${board.rev} (${svgCache.svg.length} bytes) in ${Date.now() - t}ms`);
+      }
+      res.writeHead(200, { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'no-store', 'x-rev': String(svgCache.rev) }).end(svgCache.svg);
     } else if (path === '/animation.png') {
       if (!board.animation) { res.writeHead(404, { 'content-type': 'text/plain' }).end('No animation'); return; }
       if (movie.rev !== board.rev || !movie.png) {

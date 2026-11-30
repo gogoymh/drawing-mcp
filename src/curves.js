@@ -9,15 +9,22 @@ function rotPt(cx, cy, x, y, rad) {
   return [cx + dx * c - dy * s, cy + dx * s + dy * c];
 }
 
-/** Centripetal Catmull-Rom spline passing smoothly through every point. closed=true loops back to points[0]. */
+function toPt(p) {
+  if (Array.isArray(p)) return p.length >= 3 && p[2] != null ? [+p[0], +p[1], Math.max(0.05, Math.min(1, +p[2]))] : [+p[0], +p[1]];
+  return p?.pressure != null ? [+p.x, +p.y, Math.max(0.05, Math.min(1, +p.pressure))] : [+p.x, +p.y];
+}
+
+/** Centripetal Catmull-Rom spline passing smoothly through every point (preserving optional 3rd pressure coordinate). */
 export function smoothPolyline(points, closed = false, tension = 0.5) {
-  const pts = points.map((p) => (Array.isArray(p) ? [+p[0], +p[1]] : [+p.x, +p.y]));
+  const pts = points.map(toPt);
+  const hasP = pts.some((p) => p.length >= 3);
+  const norm = (p) => (hasP ? [p[0], p[1], p[2] ?? 1] : [p[0], p[1]]);
   if (pts.length < (closed ? 3 : 2)) return pts;
   if (!closed && pts.length === 2) return pts;
   // Deduplicate adjacent identical points so knot intervals never collapse to zero.
-  const clean = [pts[0]];
+  const clean = [norm(pts[0])];
   for (let i = 1; i < pts.length; i++) {
-    if (Math.hypot(pts[i][0] - clean.at(-1)[0], pts[i][1] - clean.at(-1)[1]) > 1e-3) clean.push(pts[i]);
+    if (Math.hypot(pts[i][0] - clean.at(-1)[0], pts[i][1] - clean.at(-1)[1]) > 1e-3) clean.push(norm(pts[i]));
   }
   if (closed && clean.length > 2 && Math.hypot(clean[0][0] - clean.at(-1)[0], clean[0][1] - clean.at(-1)[1]) <= 1e-3) clean.pop();
   const n = clean.length;
@@ -26,8 +33,8 @@ export function smoothPolyline(points, closed = false, tension = 0.5) {
 
   const at = (i) => {
     if (closed) return clean[((i % n) + n) % n];
-    if (i < 0) return [2 * clean[0][0] - clean[1][0], 2 * clean[0][1] - clean[1][1]];
-    if (i >= n) return [2 * clean[n - 1][0] - clean[n - 2][0], 2 * clean[n - 1][1] - clean[n - 2][1]];
+    if (i < 0) return hasP ? [2 * clean[0][0] - clean[1][0], 2 * clean[0][1] - clean[1][1], clean[0][2]] : [2 * clean[0][0] - clean[1][0], 2 * clean[0][1] - clean[1][1]];
+    if (i >= n) return hasP ? [2 * clean[n - 1][0] - clean[n - 2][0], 2 * clean[n - 1][1] - clean[n - 2][1], clean[n - 1][2]] : [2 * clean[n - 1][0] - clean[n - 2][0], 2 * clean[n - 1][1] - clean[n - 2][1]];
     return clean[i];
   };
 
@@ -50,19 +57,25 @@ export function smoothPolyline(points, closed = false, tension = 0.5) {
       };
       const A1 = lerp(p0, p1, t0, t1), A2 = lerp(p1, p2, t1, t2), A3 = lerp(p2, p3, t2, t3);
       const B1 = lerp(A1, A2, t0, t2), B2 = lerp(A2, A3, t1, t3);
-      out.push(lerp(B1, B2, t1, t2));
+      const xy = lerp(B1, B2, t1, t2);
+      if (hasP) {
+        const u = s / steps;
+        xy.push(Math.max(0.05, Math.min(1, p1[2] + (p2[2] - p1[2]) * u)));
+      }
+      out.push(xy);
     }
   }
   return out;
 }
 
-/** Sample quadratic [p0, cp, p1, cp2, p2, ...] or cubic [p0, cp1, cp2, p1, ...] Bezier chains into polylines. */
+/** Sample quadratic [p0, cp, p1, ...] or cubic [p0, cp1, cp2, p1, ...] Bezier chains into polylines (preserving optional pressure). */
 export function bezierPolyline(points, kind = 'cubic') {
-  const pts = points.map((p) => (Array.isArray(p) ? [+p[0], +p[1]] : [+p.x, +p.y]));
+  const pts = points.map(toPt);
+  const hasP = pts.some((p) => p.length >= 3);
   if (pts.length <= 2) return pts;
   if (kind === 'catmull') return smoothPolyline(pts, false);
   const quad = kind === 'quadratic' || pts.length === 3;
-  const out = [pts[0]];
+  const out = [hasP ? [pts[0][0], pts[0][1], pts[0][2] ?? 1] : [pts[0][0], pts[0][1]]];
   if (quad) {
     for (let i = 0; i + 2 < pts.length; i += 2) {
       const [p0, c, p1] = [pts[i], pts[i + 1], pts[i + 2]];
@@ -70,10 +83,15 @@ export function bezierPolyline(points, kind = 'cubic') {
       const steps = Math.max(6, Math.min(64, Math.ceil(approx / 2)));
       for (let s = 1; s <= steps; s++) {
         const t = s / steps, u = 1 - t;
-        out.push([u * u * p0[0] + 2 * u * t * c[0] + t * t * p1[0], u * u * p0[1] + 2 * u * t * c[1] + t * t * p1[1]]);
+        const pt = [u * u * p0[0] + 2 * u * t * c[0] + t * t * p1[0], u * u * p0[1] + 2 * u * t * c[1] + t * t * p1[1]];
+        if (hasP) pt.push(Math.max(0.05, Math.min(1, (p0[2] ?? 1) * u + (p1[2] ?? 1) * t)));
+        out.push(pt);
       }
     }
-    if ((pts.length - 1) % 2 === 1) out.push(pts.at(-1));
+    if ((pts.length - 1) % 2 === 1) {
+      const last = pts.at(-1);
+      out.push(hasP ? [last[0], last[1], last[2] ?? 1] : [last[0], last[1]]);
+    }
     return out;
   }
   for (let i = 0; i + 3 < pts.length; i += 3) {
@@ -82,10 +100,12 @@ export function bezierPolyline(points, kind = 'cubic') {
     const steps = Math.max(8, Math.min(72, Math.ceil(approx / 2)));
     for (let s = 1; s <= steps; s++) {
       const t = s / steps, u = 1 - t;
-      out.push([
+      const pt = [
         u ** 3 * p0[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t ** 3 * p1[0],
         u ** 3 * p0[1] + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t ** 3 * p1[1],
-      ]);
+      ];
+      if (hasP) pt.push(Math.max(0.05, Math.min(1, (p0[2] ?? 1) * u + (p1[2] ?? 1) * t)));
+      out.push(pt);
     }
   }
   const rem = (pts.length - 1) % 3;
@@ -93,10 +113,122 @@ export function bezierPolyline(points, kind = 'cubic') {
     const [p0, c, p1] = [pts.at(-3), pts.at(-2), pts.at(-1)];
     for (let s = 1; s <= 16; s++) {
       const t = s / 16, u = 1 - t;
-      out.push([u * u * p0[0] + 2 * u * t * c[0] + t * t * p1[0], u * u * p0[1] + 2 * u * t * c[1] + t * t * p1[1]]);
+      const pt = [u * u * p0[0] + 2 * u * t * c[0] + t * t * p1[0], u * u * p0[1] + 2 * u * t * c[1] + t * t * p1[1]];
+      if (hasP) pt.push(Math.max(0.05, Math.min(1, (p0[2] ?? 1) * u + (p1[2] ?? 1) * t)));
+      out.push(pt);
     }
-  } else if (rem === 1) out.push(pts.at(-1));
+  } else if (rem === 1) {
+    const last = pts.at(-1);
+    out.push(hasP ? [last[0], last[1], last[2] ?? 1] : [last[0], last[1]]);
+  }
   return out;
+}
+
+/** Convert Catmull-Rom control points to cubic Bezier segments [{ p0, c1, c2, p1 }] for clean native SVG paths. */
+export function catmullToBezierSegments(points, closed = false, tension = 0.5) {
+  const pts = points.map((p) => (Array.isArray(p) ? [+p[0], +p[1]] : [+p.x, +p.y]));
+  const clean = pts.length ? [pts[0]] : [];
+  for (let i = 1; i < pts.length; i++) {
+    if (Math.hypot(pts[i][0] - clean.at(-1)[0], pts[i][1] - clean.at(-1)[1]) > 1e-3) clean.push(pts[i]);
+  }
+  if (closed && clean.length > 2 && Math.hypot(clean[0][0] - clean.at(-1)[0], clean[0][1] - clean.at(-1)[1]) <= 1e-3) clean.pop();
+  const n = clean.length;
+  if (n < 2) return [];
+  const at = (i) => {
+    if (closed) return clean[((i % n) + n) % n];
+    if (i < 0) return [2 * clean[0][0] - clean[1][0], 2 * clean[0][1] - clean[1][1]];
+    if (i >= n) return [2 * clean[n - 1][0] - clean[n - 2][0], 2 * clean[n - 1][1] - clean[n - 2][1]];
+    return clean[i];
+  };
+  const alpha = Math.max(0.01, Math.min(1, Number.isFinite(+tension) ? +tension : 0.5));
+  const segCount = closed ? n : n - 1;
+  const out = [];
+  for (let i = 0; i < segCount; i++) {
+    const p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2);
+    const d1 = Math.max(1e-3, Math.hypot(p1[0] - p0[0], p1[1] - p0[1])) ** alpha;
+    const d2 = Math.max(1e-3, Math.hypot(p2[0] - p1[0], p2[1] - p1[1])) ** alpha;
+    const d3 = Math.max(1e-3, Math.hypot(p3[0] - p2[0], p3[1] - p2[1])) ** alpha;
+    const a1 = 2 * d1 * d1 + 3 * d1 * d2 + d2 * d2;
+    const b1 = 3 * d1 * (d1 + d2);
+    const c1 = [
+      (d1 * d1 * p2[0] - d2 * d2 * p0[0] + a1 * p1[0]) / b1,
+      (d1 * d1 * p2[1] - d2 * d2 * p0[1] + a1 * p1[1]) / b1,
+    ];
+    const a2 = 2 * d3 * d3 + 3 * d3 * d2 + d2 * d2;
+    const b2 = 3 * d3 * (d3 + d2);
+    const c2 = [
+      (d3 * d3 * p1[0] - d2 * d2 * p3[0] + a2 * p2[0]) / b2,
+      (d3 * d3 * p1[1] - d2 * d2 * p3[1] + a2 * p2[1]) / b2,
+    ];
+    out.push({ p0: p1, c1, c2, p1: p2 });
+  }
+  return out;
+}
+
+/**
+ * Build a list of symmetry point-transform descriptors for Procreate Drawing Assist.
+ * Each descriptor has { mapPoint(pt), rotateDeg, reflect }. The first is always identity.
+ */
+export function symmetryTransforms(sym, W, H) {
+  if (!sym || sym.mode === 'off') {
+    return [{ mapPoint: (p) => p, rotateDeg: 0, reflect: false }];
+  }
+  const cx = sym.cx != null ? +sym.cx : W / 2;
+  const cy = sym.cy != null ? +sym.cy : H / 2;
+  const axisDeg = +(sym.angle || 0);
+  const axisRad = deg(axisDeg);
+  const ca = Math.cos(axisRad), sa = Math.sin(axisRad);
+
+  const makeTransform = (localFn, rotateDeg, reflect) => ({
+    rotateDeg,
+    reflect,
+    mapPoint: (p) => {
+      const dx = p[0] - cx, dy = p[1] - cy;
+      // Rotate into symmetry-local frame
+      const lx = dx * ca + dy * sa, ly = -dx * sa + dy * ca;
+      const [nx, ny] = localFn(lx, ly);
+      // Rotate back to canvas frame
+      const rx = cx + nx * ca - ny * sa, ry = cy + nx * sa + ny * ca;
+      return p.length >= 3 ? [rx, ry, p[2]] : [rx, ry];
+    },
+  });
+
+  if (sym.mode === 'vertical') {
+    return [
+      makeTransform((x, y) => [x, y], 0, false),
+      makeTransform((x, y) => [-x, y], 0, true),
+    ];
+  }
+  if (sym.mode === 'horizontal') {
+    return [
+      makeTransform((x, y) => [x, y], 0, false),
+      makeTransform((x, y) => [x, -y], 0, true),
+    ];
+  }
+  if (sym.mode === 'quadrant') {
+    return [
+      makeTransform((x, y) => [x, y], 0, false),
+      makeTransform((x, y) => [-x, y], 0, true),
+      makeTransform((x, y) => [x, -y], 0, true),
+      makeTransform((x, y) => [-x, -y], 180, false),
+    ];
+  }
+  if (sym.mode === 'radial') {
+    const slices = Math.max(2, Math.min(24, Math.round(+(sym.slices ?? 6))));
+    const list = [];
+    for (let k = 0; k < slices; k++) {
+      const aDeg = (360 * k) / slices, a = deg(aDeg), c = Math.cos(a), s = Math.sin(a);
+      list.push(makeTransform((x, y) => [x * c - y * s, x * s + y * c], aDeg, false));
+      if (sym.mirror) {
+        list.push(makeTransform((x, y) => {
+          const mx = -x;
+          return [mx * c - y * s, mx * s + y * c];
+        }, aDeg, true));
+      }
+    }
+    return list;
+  }
+  return [{ mapPoint: (p) => p, rotateDeg: 0, reflect: false }];
 }
 
 /**
@@ -234,7 +366,7 @@ export function alphaDistanceField(rgba, W, H) {
 }
 
 /** Separable O(W*H) running-sum box blur on a 1-channel Float32Array alpha mask. */
-function blurAlpha(mask, W, H, radius) {
+export function blurAlpha(mask, W, H, radius) {
   const r = Math.max(0, Math.round(radius));
   if (r <= 0) return mask;
   const tmp = new Float32Array(W * H), out = new Float32Array(W * H);

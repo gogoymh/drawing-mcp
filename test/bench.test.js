@@ -21,7 +21,7 @@ test('bench/run.js with the scripted agent makes a timelapse, final picture, sta
     for (const r of summary.runs) {
       const dir = join(out, r.dir);
       assert.equal(r.ok, true);
-      assert.ok(r.toolCalls >= 15 && r.byTool.stroke === 3 && r.errors === 0, JSON.stringify(r));
+      assert.ok(r.toolCalls >= 15 && r.byTool.stroke === 6 && r.errors === 0, JSON.stringify(r));
       assert.ok(r.coverage > 20 && r.colors > 3, `coverage ${r.coverage} colors ${r.colors}`);
       const gif = decodeGIF(readFileSync(join(dir, 'timelapse.gif')));
       assert.equal(gif.frames.length, r.steps);

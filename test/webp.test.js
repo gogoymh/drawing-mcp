@@ -16,7 +16,7 @@ test('save_animation writes a transparent animated WebP with configurable loops 
     for (let f = 1; f <= 6; f++) {
       ok(await c.call('select_frame', { frame: f }));
       await c.call('select_color', { color: `rgba(255, ${30 * f}, 80, 1)` });
-      ok(await c.call('draw_shape', { shape: 'ellipse', cx: 20 + f * 4, cy: 32, rx: 12, ry: 12 }));
+      ok(await c.call('stroke', { points: [[20 + f * 4, 32]], brush: 'pen', size: 24 }));
     }
     const out = join(dir, 'sticker', 'sample.webp');
     const msg = ok(await c.call('save_animation', { path: out, loops: 4, quality: 100 }));
@@ -49,7 +49,7 @@ test('save_animation (.webp) explains how to install img2webp when the binary is
   try {
     ok(await c.call('new_animation', { width: 16, height: 16, frames: 2, fps: 12 }));
     await c.call('select_color', { color: 'red' });
-    ok(await c.call('draw_shape', { shape: 'rectangle', x: 2, y: 2, width: 8, height: 8 }));
+    ok(await c.call('stroke', { points: [[6, 6]], brush: 'pixel', size: 8 }));
     const out = join(dir, 'fail.webp');
     const r = await c.call('save_animation', { path: out });
     assert.equal(r.isError, true);

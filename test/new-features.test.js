@@ -69,8 +69,8 @@ test('inline style overrides and batch tool execute without leaking selected sta
     txt(await c.call('add_layer', { name: 'fg' }));
 
     // Paint directly onto Background with inline color & brush while active layer stays 'fg' and color stays 'black'.
-    txt(await c.call('draw_shape', {
-      shape: 'rectangle', x: 0, y: 0, width: 32, height: 32,
+    txt(await c.call('stroke', {
+      points: [[16, 16]], brush: 'pixel', size: 32,
       color: '#ff0000', layer: 'Background',
     }));
     assert.deepEqual(await c.pixel(10, 10, 'Background'), [255, 0, 0, 255]);
@@ -122,7 +122,7 @@ test('gradients, alphaLock, clipToBelow and blendModes composite accurately', as
 
     // Base circle on 'ball' with alphaLock shading: paint must not leak outside the circle.
     txt(await c.call('add_layer', { name: 'ball' }));
-    txt(await c.call('draw_shape', { shape: 'ellipse', cx: 40, cy: 40, rx: 20, ry: 20, color: '#ff8080' }));
+    txt(await c.call('stroke', { points: [[40, 40]], brush: 'pen', size: 40, color: '#ff8080' }));
     txt(await c.call('set_layer', { layer: 'ball', alphaLock: true }));
     txt(await c.call('draw_gradient', { type: 'radial', cx: 34, cy: 34, r: 24, from: '#ffffff', to: '#800000', layer: 'ball' }));
     assert.deepEqual(await c.pixel(5, 5, 'ball'), [0, 0, 0, 0], 'alphaLock prevents gradient bleed outside ball');
@@ -132,7 +132,7 @@ test('gradients, alphaLock, clipToBelow and blendModes composite accurately', as
     txt(await c.call('add_layer', { name: 'shadow', blendMode: 'multiply', clipToBelow: true }));
     const beforeOut = await c.pixel(5, 5);
     const beforeIn = await c.pixel(45, 45);
-    txt(await c.call('draw_shape', { shape: 'rectangle', x: 0, y: 0, width: 80, height: 80, color: 'rgb(128, 128, 128)' }));
+    txt(await c.call('fill', { x: 40, y: 40, color: 'rgb(128, 128, 128)' }));
     const afterOut = await c.pixel(5, 5);
     const afterIn = await c.pixel(45, 45);
     assert.deepEqual(afterOut, beforeOut, 'clipToBelow hides shadow outside ball');
@@ -140,7 +140,7 @@ test('gradients, alphaLock, clipToBelow and blendModes composite accurately', as
   } finally { c.close(); }
 });
 
-test('smooth splines, Bezier curves, extended shapes and Euclidean sticker layer_effect', async () => {
+test('smooth splines, Bezier curves, closed strokes, clipped gradients and Euclidean sticker layer_effect', async () => {
   const c = await connect({ env: { DRAWING_MCP_PREVIEW: '0' } });
   try {
     txt(await c.call('new_canvas', { width: 100, height: 100, subject: 'curves-and-halo' }));
@@ -148,16 +148,16 @@ test('smooth splines, Bezier curves, extended shapes and Euclidean sticker layer
     txt(await c.call('stroke', { points: [[10, 80], [50, 20], [90, 80]], smooth: true, brush: 'pen', size: 6, color: '#2244ff' }));
     assert.equal((await c.pixel(50, 20))[3], 255, 'spline passes right through the apex waypoint');
 
-    // Cubic Bezier, rotated ellipse, rounded_rectangle, and arc.
+    // Cubic Bezier, clipped rounded_rectangle gradient, closed smooth brush stroke, and smooth arc stroke.
     txt(await c.call('add_layer', { name: 'shapes' }));
     txt(await c.call('stroke', { points: [[10, 50], [30, 10], [70, 10], [90, 50]], curve: 'cubic', brush: 'pen', size: 4, color: 'red' }));
-    txt(await c.call('draw_shape', { shape: 'rounded_rectangle', x: 20, y: 60, width: 60, height: 24, radius: 8, color: 'orange' }));
+    txt(await c.call('draw_gradient', { from: 'orange', to: 'orange', shape: 'rounded_rectangle', x: 20, y: 60, width: 60, height: 24, radius: 8 }));
     assert.equal((await c.pixel(21, 61, 'shapes'))[3], 0, 'rounded corner is clipped');
     assert.equal((await c.pixel(50, 72, 'shapes'))[3], 255, 'center of rounded_rectangle is filled');
-    txt(await c.call('draw_shape', { shape: 'ellipse', cx: 50, cy: 50, rx: 18, ry: 6, angle: 45, color: 'green' }));
-    txt(await c.call('draw_shape', { shape: 'arc', cx: 50, cy: 50, rx: 22, ry: 22, startAngle: 20, endAngle: 160, outline: true, fill: false, brush: 'pen', size: 3, color: 'purple' }));
+    txt(await c.call('stroke', { points: [[34, 44], [50, 38], [66, 44], [50, 56]], smooth: true, closed: true, brush: 'ink', size: 4, color: 'green' }));
+    txt(await c.call('stroke', { points: [[30, 56], [50, 70], [70, 56]], smooth: true, brush: 'pen', size: 3, color: 'purple' }));
 
-    // Unified KakaoTalk white sticker border behind all visible layers onto a bottom 'sticker' layer.
+    // Unified white sticker border behind all visible layers onto a bottom 'sticker' layer.
     txt(await c.call('select_layer', { layer: 'Background' }));
     txt(await c.call('set_layer', { layer: 'Background', name: 'sticker' }));
     txt(await c.call('layer_effect', { effect: 'outline', layer: 'all', targetLayer: 'sticker', size: 6, color: 'white' }));
@@ -172,7 +172,7 @@ test('tween_frames, onionSkin, frame sheet, timelapse GIF and save_video with au
   try {
     txt(await c.call('new_animation', { width: 48, height: 48, frames: 8, fps: 12, background: '#101828' }));
     txt(await c.call('add_layer', { name: 'star' }));
-    txt(await c.call('draw_shape', { shape: 'ellipse', cx: 12, cy: 24, rx: 6, ry: 6, color: '#ffd447' }));
+    txt(await c.call('stroke', { points: [[12, 24]], brush: 'pen', size: 12, color: '#ffd447' }));
 
     // Tween star across frames 1..8 smoothly to the right, then inspect onionSkin and sheet.
     txt(await c.call('tween_frames', {
@@ -247,7 +247,7 @@ test('next_frame, copy_layer, seamless ping_pong tween, screen/add blend, shadow
   try {
     txt(await c.call('new_animation', { width: 64, height: 64, frames: 6, fps: 12, background: '#202030' }));
     txt(await c.call('add_layer', { name: 'glow-orb', blendMode: 'add' }));
-    txt(await c.call('draw_shape', { shape: 'ellipse', cx: 32, cy: 32, rx: 10, ry: 10, color: '#4080ff' }));
+    txt(await c.call('stroke', { points: [[32, 32]], brush: 'pen', size: 20, color: '#4080ff' }));
     const center1 = await c.pixel(32, 32);
     assert.ok(center1[2] === 255 && center1[0] > 32, 'add blend brightens over dark backdrop');
 
