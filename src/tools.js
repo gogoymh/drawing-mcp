@@ -6,6 +6,7 @@ import { Canvas, BRUSHES, BRUSH_GROUPS, BLEND_MODES, PALETTE, MAX_SIDE, parseCol
 import { HARMONY_SCHEMES, colorHarmony, formatHsl, mixColors, rgbaToHex } from './color.js';
 import { smoothPolyline, bezierPolyline, symmetryTransforms } from './curves.js';
 import { decodePNG, encodeAPNG, encodePNG } from './png.js';
+import { encodeGIF } from './gif.js';
 import { Recorder, resize } from './recorder.js';
 import { exportAnimationSVG, exportCanvasSVG } from './svg.js';
 import { stampTinyText } from './text.js';
@@ -113,13 +114,15 @@ export const TOOLS = [
   },
   {
     name: 'save_animation',
-    description: 'Save all drawn animation frames at the configured FPS, preserving RGBA pixels and transparent backgrounds: .webp writes an animated WebP (ideal for messaging stickers and web animations; needs img2webp), and .png writes a looping APNG.',
+    description: 'Save all drawn animation frames at the configured FPS: .webp writes a transparent animated WebP (needs img2webp), .png writes a looping transparent APNG, and .gif writes a looping animated GIF (pure JS, optional width resize and frame stride).',
     inputSchema: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'Output file path, e.g. animation.png or sticker.webp' },
-        loops: { type: 'integer', minimum: 0, maximum: 20, default: 0, description: 'Loop count: 0 loops forever, 1-20 plays that many times (e.g. 4 for sticker platforms)' },
-        quality: { type: 'integer', minimum: 1, maximum: 100, default: 85, description: 'WebP compression quality 1-100 (100 is lossless; ignored for APNG)' },
+        path: { type: 'string', description: 'Output file path, e.g. animation.png, sticker.webp, or preview.gif' },
+        loops: { type: 'integer', minimum: 0, maximum: 20, default: 0, description: 'Loop count: 0 loops forever, 1-20 plays that many times' },
+        quality: { type: 'integer', minimum: 1, maximum: 100, default: 85, description: 'WebP compression quality 1-100 (100 is lossless; ignored for APNG/GIF)' },
+        width: { type: 'integer', minimum: 16, maximum: MAX_SIDE, description: 'Optional output width in px for .gif export (preserves aspect ratio)' },
+        stride: { type: 'integer', minimum: 1, maximum: 10, default: 1, description: 'Optional frame step for .gif export (e.g. 2 keeps every 2nd frame at half fps)' },
       },
       required: ['path'],
     },
@@ -424,7 +427,7 @@ export const TOOLS = [
   },
   {
     name: 'layer_effect',
-    description: 'Add a clean Euclidean sticker outline ("outline"), drop shadow ("shadow") or outer halo ("glow") behind a layer (or behind all visible layers with layer="all", optionally writing onto targetLayer). Ideal for sticker white borders, neon glows and cast shadows.',
+    description: 'Add a clean Euclidean sticker outline ("outline"), drop shadow ("shadow") or outer halo ("glow") behind a layer (or behind all visible layers with layer="all", optionally writing onto targetLayer). Pass allFrames=true in animation mode to apply across every frame in one call.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -437,6 +440,7 @@ export const TOOLS = [
         dy: { type: 'number', description: 'Vertical offset in px (default 4 for shadow, else 0)' },
         color: { ...colorSchema, description: 'Effect color (default "white" for outline/glow, semi-transparent black for shadow)' },
         opacity: { type: 'number', minimum: 0, maximum: 1, default: 1 },
+        allFrames: { type: 'boolean', default: false, description: 'In animation mode, apply this effect to every frame (1..N) in one call' },
       },
     },
   },
@@ -1343,6 +1347,20 @@ export class DrawingBoard {
         frames: frames.map((f) => () => (f ?? blank).composite()) });
       return text(`Saved a ${w.width}x${w.height} animated WebP with ${w.frames} frames at ${fps} fps (${+w.seconds.toFixed(2)} s, ${(w.bytes / 1024).toFixed(1)} KB, loops=${w.loops}) to ${out}`);
     }
+    if (/\.gif$/i.test(out)) {
+      const stride = Math.max(1, Math.min(10, Math.round(a.stride ?? 1)));
+      const outW = a.width != null ? Math.max(16, Math.round(+a.width)) : blank.width;
+      const outH = Math.max(16, Math.round((blank.height * outW) / blank.width));
+      const picked = frames.filter((_, i) => i % stride === 0);
+      const delay = Math.max(20, Math.round((1000 * stride) / fps));
+      const bg = blank.layers[0].paper ? blank.layers[0].paper.slice(0, 3) : [255, 255, 255];
+      const gif = encodeGIF(outW, outH, picked.map((f) => () => {
+        const px = (f ?? blank).composite();
+        return outW !== blank.width || outH !== blank.height ? resize(px, blank.width, blank.height, outW, outH) : px;
+      }), { delay, loop: loops, background: bg });
+      writeFileSync(out, gif);
+      return text(`Saved a ${outW}x${outH} looping GIF with ${picked.length} frames (${(gif.length / 1024).toFixed(1)} KB) to ${out}`);
+    }
     const png = this.animationPNG(0, loops);
     writeFileSync(out, png);
     return text(`Saved a looping APNG with ${frames.length} frames at ${fps} fps to ${out}`);
@@ -1718,7 +1736,6 @@ export class DrawingBoard {
   }
 
   layerEffectTool(a = {}) {
-    const c = this.requireCanvas();
     const effect = a.effect ?? 'outline';
     if (!['outline', 'shadow', 'glow'].includes(effect)) throw new Error('effect must be "outline", "shadow" or "glow"');
     const size = a.size != null ? +a.size : 6;
@@ -1727,43 +1744,63 @@ export class DrawingBoard {
     const dy = a.dy != null ? +a.dy : (effect === 'shadow' ? 4 : 0);
     const color = a.color != null ? this.parseColor(a.color) : (effect === 'shadow' ? [0, 0, 0, 115] : [255, 255, 255, 255]);
     const opacity = a.opacity != null ? +a.opacity : 1;
-
     const allVisible = a.layer === 'all';
-    if (allVisible) {
-      let targetIdx;
-      if (a.targetLayer != null) {
-        targetIdx = c.layerIndex(a.targetLayer);
-        // Composite all visible layers EXCEPT targetLayer so re-running does not double-grow the halo.
-        const saved = c.layers[targetIdx].visible;
-        c.layers[targetIdx] = { ...c.layers[targetIdx], visible: false };
-        const src = c.composite();
-        c.layers[targetIdx] = { ...c.layers[targetIdx], visible: saved };
-        c.onLayer(targetIdx, () => c.applyLayerEffect(src, { effect, size, blur, dx, dy, color, opacity, behind: true }, targetIdx));
-      } else {
-        const src = c.composite();
-        c.snapshot(false);
-        const insertAt = c.layers[0].paper ? 1 : 0;
-        let name = effect === 'outline' ? 'Outline' : effect === 'shadow' ? 'Shadow' : 'Glow';
-        let k = 2;
-        while (c.layers.some((l) => l.name.toLowerCase() === name.toLowerCase())) name = `${effect}-${k++}`;
-        c.layers.splice(insertAt, 0, { name, visible: true, opacity: 1, data: new Uint8ClampedArray(c.width * c.height * 4), ops: [] });
-        if (c.active >= insertAt) c.active++;
-        targetIdx = insertAt;
-        c.applyLayerEffect(src, { effect, size, blur, dx, dy, color, opacity, behind: false }, targetIdx);
+
+    const applyOnCanvas = (c) => {
+      if (allVisible) {
+        let targetIdx;
+        if (a.targetLayer != null) {
+          targetIdx = c.layerIndex(a.targetLayer);
+          const saved = c.layers[targetIdx].visible;
+          c.layers[targetIdx] = { ...c.layers[targetIdx], visible: false };
+          const src = c.composite();
+          c.layers[targetIdx] = { ...c.layers[targetIdx], visible: saved };
+          c.onLayer(targetIdx, () => {
+            c.clearLayer();
+            c.applyLayerEffect(src, { effect, size, blur, dx, dy, color, opacity, behind: true }, targetIdx);
+          });
+        } else {
+          const src = c.composite();
+          c.snapshot(false);
+          const insertAt = c.layers[0].paper ? 1 : 0;
+          let name = effect === 'outline' ? 'Outline' : effect === 'shadow' ? 'Shadow' : 'Glow';
+          let k = 2;
+          while (c.layers.some((l) => l.name.toLowerCase() === name.toLowerCase())) name = `${effect}-${k++}`;
+          c.layers.splice(insertAt, 0, { name, visible: true, opacity: 1, data: new Uint8ClampedArray(c.width * c.height * 4), ops: [] });
+          if (c.active >= insertAt) c.active++;
+          targetIdx = insertAt;
+          c.applyLayerEffect(src, { effect, size, blur, dx, dy, color, opacity, behind: false }, targetIdx);
+        }
+        return `Applied ${effect} (size ${size}px) from all visible layers onto layer "${c.layers[targetIdx].name}".`;
       }
-      return text(`Applied ${effect} (size ${size}px) from all visible layers onto layer "${c.layers[targetIdx].name}".`);
+      const srcIdx = c.layerIndex(a.layer);
+      const dstIdx = a.targetLayer != null ? c.layerIndex(a.targetLayer) : srcIdx;
+      const srcPx = layerPixels(c.layers[srcIdx]);
+      const op = { type: 'effect', effect, size, blur, dx, dy, color, opacity, behind: true };
+      c.onLayer(dstIdx, () => {
+        c.applyLayerEffect(srcPx, op, dstIdx);
+        if (dstIdx === srcIdx) pushLayerOp(c, op, dstIdx);
+        else c.layers[dstIdx] = { ...c.layers[dstIdx], ops: [] };
+      });
+      return `Applied ${effect} (size ${size}px) ${dstIdx === srcIdx ? `behind layer "${c.layers[srcIdx].name}"` : `from "${c.layers[srcIdx].name}" onto "${c.layers[dstIdx].name}"`}.`;
+    };
+
+    if (a.allFrames) {
+      const { frames, blank } = this.requireAnimation();
+      let applied = 0;
+      for (let i = 0; i < frames.length; i++) {
+        if (!frames[i]) frames[i] = blank.fork();
+        const fc = frames[i];
+        fc.unpack();
+        applyOnCanvas(fc);
+        if (fc !== this.canvas) fc.pack();
+        applied++;
+      }
+      return text(`Applied ${effect} (size ${size}px) across all ${applied} animation frames.`);
     }
 
-    const srcIdx = c.layerIndex(a.layer);
-    const dstIdx = a.targetLayer != null ? c.layerIndex(a.targetLayer) : srcIdx;
-    const srcPx = layerPixels(c.layers[srcIdx]);
-    const op = { type: 'effect', effect, size, blur, dx, dy, color, opacity, behind: true };
-    c.onLayer(dstIdx, () => {
-      c.applyLayerEffect(srcPx, op, dstIdx);
-      if (dstIdx === srcIdx) pushLayerOp(c, op, dstIdx);
-      else c.layers[dstIdx] = { ...c.layers[dstIdx], ops: [] };
-    });
-    return text(`Applied ${effect} (size ${size}px) ${dstIdx === srcIdx ? `behind layer "${c.layers[srcIdx].name}"` : `from "${c.layers[srcIdx].name}" onto "${c.layers[dstIdx].name}"`}.`);
+    const c = this.requireCanvas();
+    return text(applyOnCanvas(c));
   }
 
   tweenFramesTool(a = {}) {

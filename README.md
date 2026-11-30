@@ -54,27 +54,23 @@ Both artworks below were painted directly by Claude calling `drawing-mcp` and ex
 
 ### Animated Stickers: 360×360 transparent WebP & APNG
 
-Three **Cozy Capybara** animated stickers painted through `new_animation`, RGBA layers, smooth brush strokes, and a unified white Euclidean sticker halo (`layer_effect`) so they read cleanly on both light and dark chat themes — ready for Telegram, LINE, Discord, WhatsApp, KakaoTalk, and more (**360×360**, transparent RGBA, **24 frames at 12 fps**, seamless 2 s loop, **WebP ≤ 650 KB**).
+Three hand-drawn watercolor & ink **Red Fox** animated stickers painted directly by Claude through `drawing-mcp` (`new_animation`, pressure-sensitive `ink`/`watercolor`/`brush` strokes, `tween_frames`, and `layer_effect` with `allFrames: true` for a crisp white sticker halo) — ready for Telegram, LINE, Discord, WhatsApp, KakaoTalk, and more (**360×360**, transparent RGBA, **24 frames at 12 fps**, seamless 2 s loop, **WebP ≤ 650 KB**).
 
 <!-- emoticon:start -->
 | | | |
 |:---:|:---:|:---:|
-| <img src="examples/emoticon/01-cheer.webp" width="200" alt="Cozy Capybara cheering joyfully with a bouncing yuzu"><br>**Yay!** · <a href="examples/emoticon/01-cheer.webp">webp</a> · <a href="examples/emoticon/01-cheer.png">apng</a> | <img src="examples/emoticon/02-heart.webp" width="200" alt="Cozy Capybara hugging a pulsing heart"><br>**Love!** · <a href="examples/emoticon/02-heart.webp">webp</a> · <a href="examples/emoticon/02-heart.png">apng</a> | <img src="examples/emoticon/03-sleepy.webp" width="200" alt="Cozy Capybara relaxing in a hot spring with a sleep bubble"><br>**Chill Zzz** · <a href="examples/emoticon/03-sleepy.webp">webp</a> · <a href="examples/emoticon/03-sleepy.png">apng</a> |
+| <img src="examples/emoticon/01-cheer.webp" width="200" alt="Hand-drawn watercolor and ink Red Fox cub cheering joyfully"><br>**Yay!** · <a href="examples/emoticon/01-cheer.webp">webp</a> · <a href="examples/emoticon/01-cheer.png">apng</a> | <img src="examples/emoticon/02-heart.webp" width="200" alt="Hand-drawn watercolor and ink Red Fox cub hugging a pulsing heart"><br>**Love!** · <a href="examples/emoticon/02-heart.webp">webp</a> · <a href="examples/emoticon/02-heart.png">apng</a> | <img src="examples/emoticon/03-sleepy.webp" width="200" alt="Hand-drawn watercolor and ink Red Fox cub sleeping cozily with a sleep bubble"><br>**Sleepy Zzz** · <a href="examples/emoticon/03-sleepy.webp">webp</a> · <a href="examples/emoticon/03-sleepy.png">apng</a> |
 
 <p align="center">360×360 · transparent RGBA · WebP (≤ 650 KB) &amp; APNG · 24 frames · 12 fps · 2 s</p>
-
-Rebuild with `node scripts/emoticon.js` (single sample or 4-loop export: `node scripts/emoticon.js --only cheer --loops 4 --out /tmp/emoticon`).
 <!-- emoticon:end -->
 
 ### Reel: 5 seconds, 24 fps, 2K vertical
 
-One `new_animation` of 120 frames at 1440×2560, painted frame by frame through the same tools and saved with `save_video`. Every motion repeats exactly once per loop, so it plays forever without a seam.
+One `new_animation` of 120 frames painted directly by Claude through `drawing-mcp` (`oil`, `watercolor`, `ink`, `neon`, `sparkle`, `tween_frames` with seamless wrapping) and exported directly with `save_video` (1440×2560 H.264 MP4) and `save_animation` (`.gif` preview).
 
 <!-- reel:start -->
-<p align="center"><a href="examples/reel/reel.mp4"><img src="examples/reel/preview.gif" width="270" alt="Glowing jellyfish pulsing in the deep sea, a seamless 5-second loop"></a></p>
+<p align="center"><a href="examples/reel/reel.mp4"><img src="examples/reel/preview.gif" width="270" alt="Floating paper sky lanterns and fireflies drifting over a moonlit mountain lake with a wooden boat"></a></p>
 <p align="center"><a href="examples/reel/reel.mp4"><b>reel.mp4</b></a> · 1440×2560 · H.264 · 24 fps · 120 frames · 5 s</p>
-
-Rebuild with `node scripts/reel.js` (a quick draft: `node scripts/reel.js --width 360 --out /tmp/reel`).
 <!-- reel:end -->
 
 ### 256×256 Quick Gallery
@@ -143,7 +139,7 @@ Rebuild with `node bench/run.js --agent claude --judge claude` then `node bench/
 | <img src="assets/brush-pixel_eraser.png" width="200" alt="pixel_eraser brush sample"> | `pixel_eraser` | Square, aliased eraser that clears whole pixels. Pixel art cleanup. |
 <!-- brushes:end -->
 
-Every brush takes `size`, `opacity`, `hardness`, `taper`, `pressureOpacity`, and (flat tips) `angle` overrides, plus per-point `[x, y, pressure]` Apple Pencil-style pressure sensitivity. Erasers turn upper layers transparent and bring the background layer back to its background color, so they never punch holes. Regenerate the samples with `node scripts/brush-samples.js`.
+Every brush takes `size`, `opacity`, `hardness`, `taper`, `pressureOpacity`, and (flat tips) `angle` overrides, plus per-point `[x, y, pressure]` Apple Pencil-style pressure sensitivity. Erasers turn upper layers transparent and bring the background layer back to its background color, so they never punch holes.
 
 ## Colors
 
@@ -168,7 +164,7 @@ Built-in palette names (`red`, `sky`, `skin`, …), custom swatches saved via `m
 | `draw_text` | Global Unicode typography — renders any language & script (Latin, CJK, Arabic/RTL, Indic, Thai, Cyrillic, Greek, Emoji) with `sans`, `round`, `bold`, `serif`, `mono`, `pixel`, custom `fontFamily`, alignment, wrapping, rotation, and sticker `outlineColor` |
 | `fill` | Paint bucket (ColorDrop) with tolerance, `referenceLayer` / `sampleAll` lineart coloring, and `expand` anti-alias gap fill |
 | `erase` | Erase a path (`smooth`/`curve`/pressure), a shape, or a whole layer in one call; the selected brush and color stay |
-| `layer_effect` / `adjust_layer` | Euclidean `outline`, `shadow`, `glow` effects; Procreate Adjustments (`hue`, `saturation`, `lightness`, `brightness`, `contrast`, `temperature`, Gaussian `blur`, `noise`, `grayscale`, `invert`, `posterize`) |
+| `layer_effect` / `adjust_layer` | Euclidean `outline`, `shadow`, `glow` effects (`allFrames: true` for animations); Procreate Adjustments (`hue`, `saturation`, `lightness`, `brightness`, `contrast`, `temperature`, Gaussian `blur`, `noise`, `grayscale`, `invert`, `posterize`) |
 | `get_pixel` | Read one RGBA pixel of the picture or of one layer |
 | `add_layer` / `set_layer` | Add or update layers: visibility, opacity, rename, 17 `blendMode`s (`normal`, `multiply`, `screen`, `overlay`, `add`, `darken`, `lighten`, `color_dodge`, `color_burn`, `soft_light`, `hard_light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`), `alphaLock`, `clipToBelow` |
 | `move_layer` / `duplicate_layer` | Reorder layers (`up`, `down`, `top`, `bottom`, `above`, `below`, index) / duplicate a layer with pixels, vector ops, and flags |
@@ -178,7 +174,7 @@ Built-in palette names (`red`, `sky`, `skin`, …), custom swatches saved via `m
 | `undo` / `redo` | Step backward or forward (up to 30 levels, layer & canvas actions included) |
 | `view_canvas` | View picture or one layer as PNG, with `crop` zoom, coordinate `grid`, symmetry/selection `guides`, animation `onionSkin`, or multi-frame `sheet` |
 | `save_canvas` / `save_svg` | Write flattened PNG (or `.svg` automatically) / export scalable layered vector SVG (`mode: auto|vector|raster`, `textAsPath`, `animated` CSS keyframes) |
-| `save_frames` / `save_animation` | Write every frame as numbered RGBA PNGs / as an animated WebP (`.webp`, needs `img2webp`) or looping APNG (`.png`) at the set fps |
+| `save_frames` / `save_animation` | Write every frame as numbered RGBA PNGs / as an animated WebP (`.webp`, needs `img2webp`), looping APNG (`.png`), or animated GIF (`.gif`, optional `width`/`stride`) at the set fps |
 | `save_video` | Write the animation as an H.264 MP4 for Reels, Shorts and TikTok (`loops`, `scale`, `background`, optional `audio` muxing; needs ffmpeg) |
 | `save_timelapse` | Write the whole process, blank canvas to last stroke, as an animated GIF |
 | `get_feedback` | Read the user's preview comments with their coordinates, plus the canvas with each spot outlined |

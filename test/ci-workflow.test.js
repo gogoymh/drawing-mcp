@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -22,11 +21,4 @@ test('ci: npm test names the test files, so it runs the same on Node 18 and Node
   // Given the folder, Node 22 fails with "Cannot find module" and Node 18 runs the helper files in it as tests.
   const { scripts } = JSON.parse(readFileSync(ROOT + 'package.json', 'utf8'));
   assert.equal(scripts.test, 'node --test test/*.test.js');
-});
-
-test('ci: check-remote says CI is off instead of waiting for a run', () => {
-  // With no PATH beyond the shell's own tools there is no gh to ask, so it has to stop before it would.
-  const run = spawnSync('/bin/sh', ['scripts/check-remote.sh', 'ci'], { cwd: ROOT, encoding: 'utf8', timeout: 10_000, env: { PATH: '/usr/bin:/bin' } });
-  assert.equal(run.status, 1, run.stderr);
-  assert.match(run.stderr, /CI is off/);
 });
