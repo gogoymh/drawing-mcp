@@ -168,45 +168,58 @@ export function over(dst, src, opacity = 1, blendMode = 'normal', clipAlpha = nu
       if (s === 0) continue;
       const sa = s * k;
       if (sa <= 0) continue;
-      if (sa >= 1 || dst[i + 3] === 0) {
+      const d3 = dst[i + 3];
+      if (sa >= 1 || d3 === 0) {
         dst[i] = src[i]; dst[i + 1] = src[i + 1]; dst[i + 2] = src[i + 2]; dst[i + 3] = sa * 255;
         continue;
       }
-      const da = dst[i + 3] / 255, oa = sa + da * (1 - sa);
-      for (let c = 0; c < 3; c++) dst[i + c] = (src[i + c] * sa + dst[i + c] * da * (1 - sa)) / oa;
+      const da = d3 * (1 / 255), da1 = da * (1 - sa), oa = sa + da1, invOa = 1 / oa;
+      dst[i] = (src[i] * sa + dst[i] * da1) * invOa;
+      dst[i + 1] = (src[i + 1] * sa + dst[i + 1] * da1) * invOa;
+      dst[i + 2] = (src[i + 2] * sa + dst[i + 2] * da1) * invOa;
       dst[i + 3] = oa * 255;
     }
     return;
   }
   const mode = blendMode || 'normal';
+  const isNormal = mode === 'normal';
   const nonSep = NON_SEPARABLE.has(mode);
+  const inv255 = 1 / 255;
   for (let i = 0, p = 0, n = dst.length; i < n; i += 4, p++) {
     const s = src[i + 3];
     if (s === 0) continue;
-    const ca = clipAlpha ? clipAlpha[p] / 255 : 1;
+    const ca = clipAlpha ? clipAlpha[p] * inv255 : 1;
     if (ca <= 0) continue;
     const sa = s * k * ca;
     if (sa <= 0) continue;
-    const da = dst[i + 3] / 255;
-    if (da <= 0) {
+    const d3 = dst[i + 3];
+    if (d3 === 0) {
       dst[i] = src[i]; dst[i + 1] = src[i + 1]; dst[i + 2] = src[i + 2]; dst[i + 3] = sa * 255;
       continue;
     }
-    const oa = sa + da * (1 - sa);
+    const da = d3 * inv255, invSa = 1 - sa, oa = sa + da * invSa, invOa = 1 / oa;
+    if (isNormal) {
+      const da1 = da * invSa;
+      dst[i] = (src[i] * sa + dst[i] * da1) * invOa;
+      dst[i + 1] = (src[i + 1] * sa + dst[i + 1] * da1) * invOa;
+      dst[i + 2] = (src[i + 2] * sa + dst[i + 2] * da1) * invOa;
+      dst[i + 3] = oa * 255;
+      continue;
+    }
+    const wSrc = sa * (1 - da) * invOa * 255;
+    const wMix = sa * da * invOa * 255;
+    const wDst = invSa * da * invOa * 255;
+    const br = dst[i] * inv255, bg = dst[i + 1] * inv255, bb = dst[i + 2] * inv255;
+    const sr = src[i] * inv255, sg = src[i + 1] * inv255, sb = src[i + 2] * inv255;
     if (nonSep) {
-      const br = dst[i] / 255, bg = dst[i + 1] / 255, bb = dst[i + 2] / 255;
-      const sr = src[i] / 255, sg = src[i + 1] / 255, sb = src[i + 2] / 255;
       const bm = blendNonSeparable(mode, br, bg, bb, sr, sg, sb);
-      const bc = [br, bg, bb], sc = [sr, sg, sb];
-      for (let c = 0; c < 3; c++) {
-        dst[i + c] = ((sa * (1 - da) * sc[c] + sa * da * bm[c] + (1 - sa) * da * bc[c]) / oa) * 255;
-      }
+      dst[i] = wSrc * sr + wMix * bm[0] + wDst * br;
+      dst[i + 1] = wSrc * sg + wMix * bm[1] + wDst * bg;
+      dst[i + 2] = wSrc * sb + wMix * bm[2] + wDst * bb;
     } else {
-      for (let c = 0; c < 3; c++) {
-        const cb = dst[i + c] / 255, cs = src[i + c] / 255;
-        const bm = mode === 'normal' ? cs : blendChannel(mode, cb, cs);
-        dst[i + c] = ((sa * (1 - da) * cs + sa * da * bm + (1 - sa) * da * cb) / oa) * 255;
-      }
+      dst[i] = wSrc * sr + wMix * blendChannel(mode, br, sr) + wDst * br;
+      dst[i + 1] = wSrc * sg + wMix * blendChannel(mode, bg, sg) + wDst * bg;
+      dst[i + 2] = wSrc * sb + wMix * blendChannel(mode, bb, sb) + wDst * bb;
     }
     dst[i + 3] = oa * 255;
   }
@@ -464,36 +477,11 @@ export class Canvas {
     } else if (shape) {
       const g = shapeGeometry(shape, opts, opts.points);
       incoming = new Float32Array(N);
-      let x0 = 0, y0 = 0, x1 = W, y1 = H, inside;
-      if (g.ellipse) {
-        const [ex, ey, rx, ry] = g.ellipse;
-        x0 = Math.max(0, Math.floor(ex - rx)); x1 = Math.min(W, Math.ceil(ex + rx));
-        y0 = Math.max(0, Math.floor(ey - ry)); y1 = Math.min(H, Math.ceil(ey + ry));
-        inside = (px, py) => ((px - ex) / rx) ** 2 + ((py - ey) / ry) ** 2 <= 1;
-      } else if (g.rotatedEllipse) {
-        const [ex, ey, rx, ry, rad] = g.rotatedEllipse, cos = Math.cos(rad), sin = Math.sin(rad);
-        const bx = Math.hypot(rx * cos, ry * sin), by = Math.hypot(rx * sin, ry * cos);
-        x0 = Math.max(0, Math.floor(ex - bx)); x1 = Math.min(W, Math.ceil(ex + bx));
-        y0 = Math.max(0, Math.floor(ey - by)); y1 = Math.min(H, Math.ceil(ey + by));
-        inside = (px, py) => { const dx = px - ex, dy = py - ey; return ((dx * cos + dy * sin) / rx) ** 2 + ((-dx * sin + dy * cos) / ry) ** 2 <= 1; };
-      } else {
-        const pts = g.polygon;
-        x0 = Math.max(0, Math.floor(Math.min(...pts.map((p) => p[0])))); x1 = Math.min(W, Math.ceil(Math.max(...pts.map((p) => p[0]))));
-        y0 = Math.max(0, Math.floor(Math.min(...pts.map((p) => p[1])))); y1 = Math.min(H, Math.ceil(Math.max(...pts.map((p) => p[1]))));
-        inside = (px, py) => {
-          let r = false;
-          for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-            const [xi, yi] = pts[i], [xj, yj] = pts[j];
-            if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) r = !r;
-          }
-          return r;
-        };
-      }
-      for (let y = y0; y < y1; y++) {
-        for (let x = x0; x < x1; x++) {
-          let n = 0;
-          for (let sy = 0; sy < 4; sy++) for (let sx = 0; sx < 4; sx++) if (inside(x + (sx + 0.5) / 4, y + (sy + 0.5) / 4)) n++;
-          if (n) incoming[y * W + x] = n / 16;
+      const r = rasterizeShapeMask(g, W, H, 1);
+      if (r) {
+        const { mask, x0, y0, w, h } = r;
+        for (let y = 0; y < h; y++) {
+          incoming.set(mask.subarray(y * w, y * w + w), (y0 + y) * W + x0);
         }
       }
     }
@@ -814,33 +802,45 @@ export class Canvas {
         if (!layer.paper) return;
         color = layer.paper;
       }
-      const t = Math.min(1, (color[3] / 255) * c);
+      const t = Math.min(1, color[3] * (1 / 255) * c);
       if (t <= 0) return;
-      for (let k = 0; k < 3; k++) d[i + k] = d[i + k] * (1 - t) + color[k] * t;
+      const u = 1 - t;
+      d[i] = d[i] * u + color[0] * t;
+      d[i + 1] = d[i + 1] * u + color[1] * t;
+      d[i + 2] = d[i + 2] * u + color[2] * t;
       return;
     }
     if (erase) {
       const paper = layer.paper;
       if (paper) { color = paper; } else {
-        d[i + 3] = d[i + 3] * (1 - c);
+        const na = d[i + 3] * (1 - c);
+        d[i + 3] = na;
         if (d[i + 3] === 0) d[i] = d[i + 1] = d[i + 2] = 0;
         return;
       }
     }
-    const sa = (color[3] / 255) * c;
+    const sa = color[3] * (1 / 255) * c;
     if (sa <= 0) return;
-    const da = d[i + 3] / 255;
-    const oa = sa + da * (1 - sa);
-    for (let k = 0; k < 3; k++) d[i + k] = (color[k] * sa + d[i + k] * da * (1 - sa)) / oa;
+    const d3 = d[i + 3];
+    if (d3 === 0 || sa >= 1) {
+      d[i] = color[0]; d[i + 1] = color[1]; d[i + 2] = color[2]; d[i + 3] = sa * 255;
+      return;
+    }
+    const da1 = d3 * (1 / 255) * (1 - sa), oa = sa + da1, invOa = 1 / oa;
+    d[i] = (color[0] * sa + d[i] * da1) * invOa;
+    d[i + 1] = (color[1] * sa + d[i + 1] * da1) * invOa;
+    d[i + 2] = (color[2] * sa + d[i + 2] * da1) * invOa;
     d[i + 3] = oa * 255;
   }
 
   /** Apply a coverage mask (Float32Array over a bbox) once, so overlaps in one stroke don't accumulate. */
   applyMask(mask, x0, y0, w, h, color, erase) {
+    const W = this.width;
     for (let y = 0; y < h; y++) {
+      const rowOff = y * w, dstRow = (y0 + y) * W + x0;
       for (let x = 0; x < w; x++) {
-        const c = mask[y * w + x];
-        if (c > 0) this.blend(((y0 + y) * this.width + x0 + x) * 4, color, Math.min(1, c), erase);
+        const c = mask[rowOff + x];
+        if (c > 0) this.blend((dstRow + x) * 4, color, c > 1 ? 1 : c, erase);
       }
     }
   }
@@ -889,68 +889,130 @@ export class Canvas {
 
   /** Coverage of a brush tip dragged along the segments (round, square or flat nib), with pressure, taper, dashes, bristles and glow. */
   sweepMask(m, brush, r, glowR) {
-    const { mask, x0, y0, w, h, segs, hasPressure } = m;
+    const { mask, x0, y0, w, h, segs, hasPressure, u: uBuf, seg: segBuf, core: coreBuf } = m;
     const x1 = x0 + w, y1 = y0 + h, pad = glowR + 1;
     // A flat nib is an ellipse; sweeping it is affine-invariant, so map space so the nib becomes a circle.
     const flat = brush.tip === 'flat';
-    const th = ((brush.angle ?? 45) * Math.PI) / 180, cos = Math.cos(th), sin = Math.sin(th), k = Math.max(0.05, brush.aspect ?? 0.3);
-    const map = flat ? (x, y) => [x * cos + y * sin, (-x * sin + y * cos) / k] : (x, y) => [x, y];
+    const th = ((brush.angle ?? 45) * Math.PI) / 180, cos = Math.cos(th), sin = Math.sin(th), invK = 1 / Math.max(0.05, brush.aspect ?? 0.3);
     const square = brush.tip === 'square';
     // Arc length along the path (canvas pixels) drives taper, dashes and dry bristles.
-    const lens = segs.map(([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1]));
-    const cum = []; let L = 0;
-    for (const l of lens) { cum.push(L); L += l; }
+    const segCount = segs.length;
+    const lens = new Float64Array(segCount), cum = new Float64Array(segCount);
+    let L = 0;
+    for (let i = 0; i < segCount; i++) {
+      const [a, b] = segs[i];
+      cum[i] = L;
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      lens[i] = l;
+      L += l;
+    }
     const taperLen = brush.taper && L > 0 ? Math.max(r * 2, L * brush.taper * 0.5) : 0;
-    const radius = (s) => (taperLen ? Math.max(0.5, r * Math.sqrt(Math.max(0.03, Math.min(1, s / taperLen, (L - s) / taperLen)))) : r);
+    const invTaperLen = taperLen ? 1 / taperLen : 0;
+    const invL = L ? 1 / L : 0;
     const dashOn = brush.dash ? brush.dash[0] * brush.size : 0, period = brush.dash ? (brush.dash[0] + brush.dash[1]) * brush.size : 0;
-    const nb = brush.bristles || 0, dryStep = Math.max(1, r * 0.6);
+    const nb = brush.bristles || 0, dryStep = Math.max(1, r * 0.6), invDryStep = 1 / dryStep;
     const pOp = brush.pressureOpacity ? (typeof brush.pressureOpacity === 'number' ? brush.pressureOpacity : 1) : 0;
-    segs.forEach(([[ax0, ay0, ap = 1], [bx0, by0, bp = 1]], si) => {
-      const [ax, ay] = map(ax0, ay0), [bx, by] = map(bx0, by0);
-      const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy, len = Math.sqrt(len2);
+    const aliased = !!brush.aliased, hardness = brush.hardness;
+    const hasGlow = !!brush.glow, wetEdge = brush.wetEdge || 0, grain = brush.grain || 0, dry = brush.dry || 0;
+    const needU = !!(uBuf || nb);
+    const needS = !!(taperLen || period || (nb && dry));
+    const constRadius = !taperLen && !hasPressure;
+    const constInner = Math.min(r * hardness, r - 0.5), constOuter = r + 0.5, constInvBand = 1 / (constOuter - constInner);
+    const maxDist = hasGlow ? glowR : r + 0.5;
+    const maxDist2 = maxDist * maxDist;
+
+    for (let si = 0; si < segCount; si++) {
+      const [a, b] = segs[si];
+      const ax0 = a[0], ay0 = a[1], ap = a[2] ?? 1;
+      const bx0 = b[0], by0 = b[1], bp = b[2] ?? 1;
+      const ax = flat ? ax0 * cos + ay0 * sin : ax0;
+      const ay = flat ? (-ax0 * sin + ay0 * cos) * invK : ay0;
+      const bx = flat ? bx0 * cos + by0 * sin : bx0;
+      const by = flat ? (-bx0 * sin + by0 * cos) * invK : by0;
+      const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+      const invLen2 = len2 ? 1 / len2 : 0;
+      const invLen = len2 ? 1 / Math.sqrt(len2) : 0;
+      const segLen = lens[si], segCum = cum[si], dp = bp - ap;
       const sx0 = Math.max(x0, Math.floor(Math.min(ax0, bx0) - pad)), sx1 = Math.min(x1, Math.ceil(Math.max(ax0, bx0) + pad));
       const sy0 = Math.max(y0, Math.floor(Math.min(ay0, by0) - pad)), sy1 = Math.min(y1, Math.ceil(Math.max(ay0, by0) + pad));
       for (let y = sy0; y < sy1; y++) {
+        const py0 = y + 0.5, rowOff = (y - y0) * w - x0;
         for (let x = sx0; x < sx1; x++) {
-          const [px, py] = map(x + 0.5, y + 0.5);
-          const t = len2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
-          const ox = px - (ax + t * dx), oy = py - (ay + t * dy);
-          const d = square ? Math.max(Math.abs(ox), Math.abs(oy)) : Math.hypot(ox, oy);
-          const s = cum[si] + t * lens[si];
-          if (period && s % period > dashOn) continue;
-          const pr = hasPressure ? ap + (bp - ap) * t : 1;
-          const rr = hasPressure ? Math.max(0.5, radius(s) * pr) : radius(s);
-          let c;
-          if (brush.aliased) c = d <= rr ? 1 : 0;
-          else {
-            const inner = Math.min(rr * brush.hardness, rr - 0.5), outer = rr + 0.5;
-            c = d <= inner ? 1 : d >= outer ? 0 : (outer - d) / (outer - inner);
+          const px0 = x + 0.5;
+          const px = flat ? px0 * cos + py0 * sin : px0;
+          const py = flat ? (-px0 * sin + py0 * cos) * invK : py0;
+          let t = 0;
+          if (invLen2) {
+            t = ((px - ax) * dx + (py - ay) * dy) * invLen2;
+            if (t < 0) t = 0; else if (t > 1) t = 1;
           }
-          const gR = hasPressure ? glowR * pr : glowR;
-          const halo = brush.glow && d < gR ? (1 - d / gR) ** 1.5 * 0.7 : 0;
-          if (c <= 0 && halo <= 0) continue;
-          // Signed offset across the stroke, -1 (left edge) .. 1 (right edge).
-          const u = Math.max(-1, Math.min(1, (len ? (dx * oy - dy * ox) / len : ox) / rr));
-          if (c > 0) {
-            if (pOp > 0 && hasPressure) c *= Math.max(0.05, Math.min(1, pr ** pOp));
-            if (brush.wetEdge) c *= 1 - brush.wetEdge * (1 - Math.min(1, d / rr));
-            if (brush.grain) c *= 1 - brush.grain * hash(x, y, 7); // fixed seed: the same paper texture for every stroke
-            if (nb) {
-              const b = Math.min(nb - 1, Math.floor(((u + 1) / 2) * nb));
-              c *= 0.5 + 0.5 * hash(b, 0, 11);
-              if (brush.dry && hash(b, Math.floor(s / dryStep), 13) < brush.dry * (0.3 + 0.7 * (L ? s / L : 0))) c = 0;
+          const ox = px - (ax + t * dx), oy = py - (ay + t * dy);
+          let d;
+          if (square) {
+            const aox = ox < 0 ? -ox : ox, aoy = oy < 0 ? -oy : oy;
+            d = aox > aoy ? aox : aoy;
+            if (d > maxDist) continue;
+          } else {
+            const d2 = ox * ox + oy * oy;
+            if (d2 >= maxDist2) continue;
+            d = Math.sqrt(d2);
+          }
+          const s = needS ? segCum + t * segLen : 0;
+          if (period && s % period > dashOn) continue;
+          const pr = hasPressure ? ap + dp * t : 1;
+          let rr = r, c;
+          if (constRadius) {
+            if (aliased) c = d <= r ? 1 : 0;
+            else c = d <= constInner ? 1 : d >= constOuter ? 0 : (constOuter - d) * constInvBand;
+          } else {
+            if (taperLen) {
+              const e1 = s * invTaperLen, e2 = (L - s) * invTaperLen;
+              let uT = e1 < e2 ? e1 : e2;
+              if (uT > 1) uT = 1; else if (uT < 0.03) uT = 0.03;
+              rr = r * Math.sqrt(uT);
+              if (rr < 0.5) rr = 0.5;
+            }
+            if (hasPressure) {
+              rr *= pr;
+              if (rr < 0.5) rr = 0.5;
+            }
+            if (aliased) c = d <= rr ? 1 : 0;
+            else {
+              const inner = Math.min(rr * hardness, rr - 0.5), outer = rr + 0.5;
+              c = d <= inner ? 1 : d >= outer ? 0 : (outer - d) / (outer - inner);
             }
           }
-          const v = Math.max(c, halo), mi = (y - y0) * w + (x - x0);
+          let halo = 0;
+          if (hasGlow) {
+            const gR = hasPressure ? glowR * pr : glowR;
+            if (d < gR) halo = (1 - d / gR) ** 1.5 * 0.7;
+          }
+          if (c <= 0 && halo <= 0) continue;
+          let u = 0;
+          if (needU) {
+            u = (invLen ? (dx * oy - dy * ox) * invLen : ox) / rr;
+            if (u < -1) u = -1; else if (u > 1) u = 1;
+          }
+          if (c > 0) {
+            if (pOp > 0 && hasPressure) c *= Math.max(0.05, Math.min(1, pr ** pOp));
+            if (wetEdge) c *= 1 - wetEdge * (1 - Math.min(1, d / rr));
+            if (grain) c *= 1 - grain * hash(x, y, 7); // fixed seed: the same paper texture for every stroke
+            if (nb) {
+              const b = Math.min(nb - 1, Math.floor(((u + 1) * 0.5) * nb));
+              c *= 0.5 + 0.5 * hash(b, 0, 11);
+              if (dry && hash(b, Math.floor(s * invDryStep), 13) < dry * (0.3 + 0.7 * (s * invL))) c = 0;
+            }
+          }
+          const v = c > halo ? c : halo, mi = rowOff + x;
           if (v > mask[mi]) {
             mask[mi] = v;
-            if (m.u) m.u[mi] = u;
-            if (m.seg) m.seg[mi] = si;
+            if (uBuf) uBuf[mi] = u;
+            if (segBuf) segBuf[mi] = si;
           }
-          if (m.core && c > m.core[mi]) m.core[mi] = c;
+          if (coreBuf && c > coreBuf[mi]) coreBuf[mi] = c;
         }
       }
-    });
+    }
   }
 
   /** Coverage of separate tip stamps every spacing*size px along the path, each optionally scattered, pressure-scaled and resized. */
@@ -1088,37 +1150,19 @@ export class Canvas {
 
   /** Fill a polygon (even-odd rule) with 4x4 supersampling for smooth edges. */
   fillPolygon(points, color, opacity = 1, erase = false) {
-    const pts = points.map(([x, y]) => [+x, +y]);
-    if (pts.length < 3) throw new Error('A filled polygon needs at least 3 points');
-    const x0 = Math.max(0, Math.floor(Math.min(...pts.map((p) => p[0])))), x1 = Math.min(this.width, Math.ceil(Math.max(...pts.map((p) => p[0]))));
-    const y0 = Math.max(0, Math.floor(Math.min(...pts.map((p) => p[1])))), y1 = Math.min(this.height, Math.ceil(Math.max(...pts.map((p) => p[1]))));
-    const inside = (px, py) => {
-      let r = false;
-      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-        const [xi, yi] = pts[i], [xj, yj] = pts[j];
-        if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) r = !r;
-      }
-      return r;
-    };
-    this.fillCoverage(x0, y0, x1, y1, inside, color, opacity, erase);
+    if (!Array.isArray(points) || points.length < 3) throw new Error('A filled polygon needs at least 3 points');
+    const r = rasterizePolygonMask(points, this.width, this.height, opacity);
+    if (r) this.applyMask(r.mask, r.x0, r.y0, r.w, r.h, color, erase);
   }
 
   fillEllipse(cx, cy, rx, ry, color, opacity = 1, erase = false) {
-    const x0 = Math.max(0, Math.floor(cx - rx)), x1 = Math.min(this.width, Math.ceil(cx + rx));
-    const y0 = Math.max(0, Math.floor(cy - ry)), y1 = Math.min(this.height, Math.ceil(cy + ry));
-    this.fillCoverage(x0, y0, x1, y1, (px, py) => ((px - cx) / rx) ** 2 + ((py - cy) / ry) ** 2 <= 1, color, opacity, erase);
+    const r = rasterizeEllipseMask(cx, cy, rx, ry, this.width, this.height, opacity);
+    if (r) this.applyMask(r.mask, r.x0, r.y0, r.w, r.h, color, erase);
   }
 
   fillRotatedEllipse(cx, cy, rx, ry, rad, color, opacity = 1, erase = false) {
-    const cos = Math.cos(rad), sin = Math.sin(rad);
-    const bx = Math.hypot(rx * cos, ry * sin), by = Math.hypot(rx * sin, ry * cos);
-    const x0 = Math.max(0, Math.floor(cx - bx)), x1 = Math.min(this.width, Math.ceil(cx + bx));
-    const y0 = Math.max(0, Math.floor(cy - by)), y1 = Math.min(this.height, Math.ceil(cy + by));
-    this.fillCoverage(x0, y0, x1, y1, (px, py) => {
-      const dx = px - cx, dy = py - cy;
-      const ux = dx * cos + dy * sin, uy = -dx * sin + dy * cos;
-      return (ux / rx) ** 2 + (uy / ry) ** 2 <= 1;
-    }, color, opacity, erase);
+    const r = rasterizeRotatedEllipseMask(cx, cy, rx, ry, rad, this.width, this.height, opacity);
+    if (r) this.applyMask(r.mask, r.x0, r.y0, r.w, r.h, color, erase);
   }
 
   fillShapeGeometry(g, color, opacity = 1, erase = false) {
@@ -1149,44 +1193,10 @@ export class Canvas {
     let bx0 = 0, by0 = 0, bx1 = W, by1 = H, shapeMask = null;
     if (shape) {
       const g = shapeGeometry(shape, shapeArgs || {}, shapeArgs?.points);
-      let inside;
-      if (g.ellipse) {
-        const [ex, ey, erx, ery] = g.ellipse;
-        bx0 = Math.max(0, Math.floor(ex - erx)); bx1 = Math.min(W, Math.ceil(ex + erx));
-        by0 = Math.max(0, Math.floor(ey - ery)); by1 = Math.min(H, Math.ceil(ey + ery));
-        inside = (px, py) => ((px - ex) / erx) ** 2 + ((py - ey) / ery) ** 2 <= 1;
-      } else if (g.rotatedEllipse) {
-        const [ex, ey, erx, ery, rad] = g.rotatedEllipse, cos = Math.cos(rad), sin = Math.sin(rad);
-        const rxB = Math.hypot(erx * cos, ery * sin), ryB = Math.hypot(erx * sin, ery * cos);
-        bx0 = Math.max(0, Math.floor(ex - rxB)); bx1 = Math.min(W, Math.ceil(ex + rxB));
-        by0 = Math.max(0, Math.floor(ey - ryB)); by1 = Math.min(H, Math.ceil(ey + ryB));
-        inside = (px, py) => {
-          const dx = px - ex, dy = py - ey;
-          return ((dx * cos + dy * sin) / erx) ** 2 + ((-dx * sin + dy * cos) / ery) ** 2 <= 1;
-        };
-      } else {
-        const pts = g.polygon;
-        bx0 = Math.max(0, Math.floor(Math.min(...pts.map((p) => p[0])))); bx1 = Math.min(W, Math.ceil(Math.max(...pts.map((p) => p[0]))));
-        by0 = Math.max(0, Math.floor(Math.min(...pts.map((p) => p[1])))); by1 = Math.min(H, Math.ceil(Math.max(...pts.map((p) => p[1]))));
-        inside = (px, py) => {
-          let inPoly = false;
-          for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-            const [xi, yi] = pts[i], [xj, yj] = pts[j];
-            if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inPoly = !inPoly;
-          }
-          return inPoly;
-        };
-      }
-      if (bx1 <= bx0 || by1 <= by0) return;
-      const mw = bx1 - bx0, mh = by1 - by0;
-      shapeMask = new Float32Array(mw * mh);
-      for (let y = 0; y < mh; y++) {
-        for (let x = 0; x < mw; x++) {
-          let n = 0;
-          for (let sy = 0; sy < 4; sy++) for (let sx = 0; sx < 4; sx++) if (inside(bx0 + x + (sx + 0.5) / 4, by0 + y + (sy + 0.5) / 4)) n++;
-          shapeMask[y * mw + x] = n / 16;
-        }
-      }
+      const rm = rasterizeShapeMask(g, W, H, 1);
+      if (!rm) return;
+      bx0 = rm.x0; by0 = rm.y0; bx1 = rm.x0 + rm.w; by1 = rm.y0 + rm.h;
+      shapeMask = rm.mask;
     }
     // Precompute a 1024-entry RGBA LUT for fast per-pixel gradient evaluation.
     const LUT_N = 1024, lut = new Float32Array(LUT_N * 4);
@@ -1198,25 +1208,31 @@ export class Canvas {
       const u = b.offset <= a.offset ? (t >= b.offset ? 1 : 0) : Math.max(0, Math.min(1, (t - a.offset) / (b.offset - a.offset)));
       for (let k = 0; k < 4; k++) lut[i * 4 + k] = a.color[k] + (b.color[k] - a.color[k]) * u;
     }
-    const dx = +x1 - +x0, dy = +y1 - +y0, len2 = dx * dx + dy * dy;
+    const ox0 = +x0, oy0 = +y0, dx = +x1 - ox0, dy = +y1 - oy0, len2 = dx * dx + dy * dy, invLen2 = len2 > 0 ? 1 / len2 : 0;
+    const isRadial = gType === 'radial', rcx = +cx, rcy = +cy;
     const radOuter = Number.isFinite(+r) && +r > 0 ? +r : Math.hypot(W, H) / 2;
     const radInner = Math.max(0, Math.min(radOuter - 1e-3, +r0 || 0));
-    const mw = bx1 - bx0, col = [0, 0, 0, 0], op = clamp01(opacity);
+    const invRadSpan = 1 / (radOuter - radInner);
+    const mw = bx1 - bx0, col = [0, 0, 0, 0], op = clamp01(opacity), lutMax = LUT_N - 1;
     for (let y = by0; y < by1; y++) {
+      const py = y + 0.5, dstRow = y * W, maskRow = (y - by0) * mw - bx0;
+      const linY = (py - oy0) * dy, rdy = py - rcy, rdy2 = rdy * rdy;
       for (let x = bx0; x < bx1; x++) {
-        const cov = shapeMask ? shapeMask[(y - by0) * mw + (x - bx0)] * op : op;
+        const cov = shapeMask ? shapeMask[maskRow + x] * op : op;
         if (cov <= 0) continue;
-        const px = x + 0.5, py = y + 0.5;
+        const px = x + 0.5;
         let t;
-        if (gType === 'radial') {
-          const dist = Math.hypot(px - +cx, py - +cy);
-          t = (dist - radInner) / (radOuter - radInner);
+        if (isRadial) {
+          const rdx = px - rcx;
+          t = (Math.sqrt(rdx * rdx + rdy2) - radInner) * invRadSpan;
         } else {
-          t = len2 > 0 ? ((px - +x0) * dx + (py - +y0) * dy) / len2 : 0;
+          t = invLen2 > 0 ? ((px - ox0) * dx + linY) * invLen2 : 0;
         }
-        const li = Math.max(0, Math.min(LUT_N - 1, Math.round(t * (LUT_N - 1)))) * 4;
+        let idx = Math.round(t * lutMax);
+        if (idx < 0) idx = 0; else if (idx > lutMax) idx = lutMax;
+        const li = idx << 2;
         col[0] = lut[li]; col[1] = lut[li + 1]; col[2] = lut[li + 2]; col[3] = lut[li + 3];
-        this.blend((y * W + x) * 4, col, cov, false);
+        this.blend((dstRow + x) * 4, col, cov, false);
       }
     }
   }
@@ -1466,6 +1482,171 @@ export class Canvas {
 /** Rectangle, rounded_rectangle, ellipse, arc or polygon from tool arguments. */
 export function shapeGeometry(shape, a, poly = a?.points) {
   return buildShapeGeometry(shape, a, poly);
+}
+
+/** Add a horizontal subpixel interval [qStart, qEnd) on a 4x4 subrow into `mask` at `rowOff`. */
+function addSubrowSpan(mask, rowOff, qStart, qEnd, step) {
+  if (qEnd <= qStart) return;
+  const px0 = qStart >> 2;
+  const px1 = (qEnd - 1) >> 2;
+  if (px0 === px1) {
+    mask[rowOff + px0] += (qEnd - qStart) * step;
+    return;
+  }
+  mask[rowOff + px0] += (4 - (qStart & 3)) * step;
+  const full = 4 * step;
+  for (let x = px0 + 1; x < px1; x++) mask[rowOff + x] += full;
+  mask[rowOff + px1] += (((qEnd - 1) & 3) + 1) * step;
+}
+
+/** Exact 4x4 supersampled scanline rasterizer for an arbitrary polygon (even-odd rule, Active Edge Table). */
+function rasterizePolygonMask(points, W, H, scale = 1) {
+  const nPts = points.length;
+  if (nPts < 3) return null;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (let i = 0; i < nPts; i++) {
+    const x = +points[i][0], y = +points[i][1];
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+  }
+  const x0 = Math.max(0, Math.floor(minX)), x1 = Math.min(W, Math.ceil(maxX));
+  const y0 = Math.max(0, Math.floor(minY)), y1 = Math.min(H, Math.ceil(maxY));
+  if (x1 <= x0 || y1 <= y0) return null;
+
+  const w = x1 - x0, h = y1 - y0, subRows = h * 4, maxQ = w * 4;
+  const mask = new Float32Array(w * h);
+  const edgeYMin = new Float64Array(nPts);
+  const edgeXTop = new Float64Array(nPts);
+  const edgeInvSlope = new Float64Array(nPts);
+  const edgeEndSr = new Int32Array(nPts);
+  const edgeNext = new Int32Array(nPts);
+  const bucketHead = new Int32Array(subRows).fill(-1);
+
+  let eCount = 0;
+  for (let i = 0, j = nPts - 1; i < nPts; j = i++) {
+    const xi = +points[i][0], yi = +points[i][1];
+    const xj = +points[j][0], yj = +points[j][1];
+    if (yi === yj) continue;
+    let xTop, yTop, xBot, yBot;
+    if (yi < yj) { xTop = xi; yTop = yi; xBot = xj; yBot = yj; }
+    else { xTop = xj; yTop = yj; xBot = xi; yBot = yi; }
+    let srStart = Math.max(0, Math.floor((yTop - y0) * 4 - 0.5));
+    while (srStart < subRows && y0 + (srStart + 0.5) * 0.25 < yTop) srStart++;
+    let srEnd = Math.min(subRows, Math.ceil((yBot - y0) * 4 - 0.5) + 1);
+    while (srEnd > srStart && !(y0 + (srEnd - 1 + 0.5) * 0.25 < yBot)) srEnd--;
+    if (srStart >= srEnd) continue;
+    const e = eCount++;
+    edgeYMin[e] = yTop;
+    edgeXTop[e] = xTop;
+    edgeInvSlope[e] = (xBot - xTop) / (yBot - yTop);
+    edgeEndSr[e] = srEnd;
+    edgeNext[e] = bucketHead[srStart];
+    bucketHead[srStart] = e;
+  }
+  if (eCount === 0) return { mask, x0, y0, w, h };
+
+  const active = [];
+  const xs = [];
+  const step = 0.0625; // 1 / 16 (exact binary power)
+  for (let sr = 0; sr < subRows; sr++) {
+    let write = 0;
+    for (let k = 0; k < active.length; k++) {
+      const e = active[k];
+      if (edgeEndSr[e] > sr) active[write++] = e;
+    }
+    active.length = write;
+    for (let e = bucketHead[sr]; e !== -1; e = edgeNext[e]) active.push(e);
+    const len = active.length;
+    if (len < 2) continue;
+    const py = y0 + (sr + 0.5) * 0.25;
+    xs.length = len;
+    for (let k = 0; k < len; k++) {
+      const e = active[k];
+      xs[k] = edgeXTop[e] + (py - edgeYMin[e]) * edgeInvSlope[e];
+    }
+    // Insertion sort is fastest for small active edge counts per scanline.
+    for (let k = 1; k < len; k++) {
+      const v = xs[k];
+      let m = k - 1;
+      while (m >= 0 && xs[m] > v) { xs[m + 1] = xs[m]; m--; }
+      xs[m + 1] = v;
+    }
+    const rowOff = (sr >> 2) * w;
+    for (let k = 0; k + 1 < len; k += 2) {
+      const xL = xs[k], xR = xs[k + 1];
+      let qStart = Math.max(0, Math.ceil((xL - x0) * 4 - 0.5));
+      while (qStart > 0 && x0 + (qStart - 0.5) * 0.25 >= xL) qStart--;
+      while (qStart < maxQ && x0 + (qStart + 0.5) * 0.25 < xL) qStart++;
+      let qEnd = Math.min(maxQ, Math.ceil((xR - x0) * 4 - 0.5));
+      while (qEnd < maxQ && x0 + (qEnd + 0.5) * 0.25 < xR) qEnd++;
+      while (qEnd > qStart && !(x0 + (qEnd - 0.5) * 0.25 < xR)) qEnd--;
+      addSubrowSpan(mask, rowOff, qStart, qEnd, step);
+    }
+  }
+  if (scale !== 1) for (let i = 0; i < mask.length; i++) mask[i] *= scale;
+  return { mask, x0, y0, w, h };
+}
+
+/** Exact 4x4 supersampled analytical scanline rasterizer for an axis-aligned ellipse. */
+function rasterizeEllipseMask(cx, cy, rx, ry, W, H, scale = 1) {
+  if (!(rx > 0) || !(ry > 0)) return null;
+  const x0 = Math.max(0, Math.floor(cx - rx)), x1 = Math.min(W, Math.ceil(cx + rx));
+  const y0 = Math.max(0, Math.floor(cy - ry)), y1 = Math.min(H, Math.ceil(cy + ry));
+  if (x1 <= x0 || y1 <= y0) return null;
+  const w = x1 - x0, h = y1 - y0, subRows = h * 4, maxQ = w * 4;
+  const mask = new Float32Array(w * h);
+  const invRy = 1 / ry, step = 0.0625;
+  for (let sr = 0; sr < subRows; sr++) {
+    const py = y0 + (sr + 0.5) * 0.25;
+    const ny = (py - cy) * invRy;
+    const rem = 1 - ny * ny;
+    if (rem < 0) continue;
+    const dx = rx * Math.sqrt(rem);
+    const xL = cx - dx, xR = cx + dx;
+    const qStart = Math.max(0, Math.ceil((xL - x0) * 4 - 0.5));
+    const qEnd = Math.min(maxQ, Math.floor((xR - x0) * 4 - 0.5) + 1);
+    addSubrowSpan(mask, (sr >> 2) * w, qStart, qEnd, step);
+  }
+  if (scale !== 1) for (let i = 0; i < mask.length; i++) mask[i] *= scale;
+  return { mask, x0, y0, w, h };
+}
+
+/** Exact 4x4 supersampled analytical scanline rasterizer for a rotated ellipse. */
+function rasterizeRotatedEllipseMask(cx, cy, rx, ry, rad, W, H, scale = 1) {
+  if (!(rx > 0) || !(ry > 0)) return null;
+  const cos = Math.cos(rad), sin = Math.sin(rad);
+  const bx = Math.hypot(rx * cos, ry * sin), by = Math.hypot(rx * sin, ry * cos);
+  const x0 = Math.max(0, Math.floor(cx - bx)), x1 = Math.min(W, Math.ceil(cx + bx));
+  const y0 = Math.max(0, Math.floor(cy - by)), y1 = Math.min(H, Math.ceil(cy + by));
+  if (x1 <= x0 || y1 <= y0) return null;
+  const w = x1 - x0, h = y1 - y0, subRows = h * 4, maxQ = w * 4;
+  const mask = new Float32Array(w * h);
+  const invRx2 = 1 / (rx * rx), invRy2 = 1 / (ry * ry);
+  const A = cos * cos * invRx2 + sin * sin * invRy2;
+  const Bcoeff = 2 * cos * sin * (invRx2 - invRy2);
+  const Ccoeff = sin * sin * invRx2 + cos * cos * invRy2;
+  const inv2A = 0.5 / A, step = 0.0625;
+  for (let sr = 0; sr < subRows; sr++) {
+    const dy = y0 + (sr + 0.5) * 0.25 - cy;
+    const B = Bcoeff * dy;
+    const C = Ccoeff * dy * dy - 1;
+    const disc = B * B - 4 * A * C;
+    if (disc < 0) continue;
+    const s = Math.sqrt(disc);
+    const xL = cx + (-B - s) * inv2A, xR = cx + (-B + s) * inv2A;
+    const qStart = Math.max(0, Math.ceil((xL - x0) * 4 - 0.5));
+    const qEnd = Math.min(maxQ, Math.floor((xR - x0) * 4 - 0.5) + 1);
+    addSubrowSpan(mask, (sr >> 2) * w, qStart, qEnd, step);
+  }
+  if (scale !== 1) for (let i = 0; i < mask.length; i++) mask[i] *= scale;
+  return { mask, x0, y0, w, h };
+}
+
+/** Rasterize shapeGeometry (`ellipse`, `rotatedEllipse`, or `polygon`) into a 4x4 supersampled mask. */
+function rasterizeShapeMask(g, W, H, scale = 1) {
+  if (g.ellipse) return rasterizeEllipseMask(g.ellipse[0], g.ellipse[1], g.ellipse[2], g.ellipse[3], W, H, scale);
+  if (g.rotatedEllipse) return rasterizeRotatedEllipseMask(g.rotatedEllipse[0], g.rotatedEllipse[1], g.rotatedEllipse[2], g.rotatedEllipse[3], g.rotatedEllipse[4], W, H, scale);
+  return rasterizePolygonMask(g.polygon, W, H, scale);
 }
 
 function warpPixels(src, W, H, { dx, dy, scaleX, scaleY, rotate, ax, ay }, paper) {
