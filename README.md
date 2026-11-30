@@ -126,7 +126,7 @@ Every artwork below was **painted directly by an agent through `drawing-mcp` too
 
 > [!TIP]
 > **Prompt &amp; Model**
-> - **Prompt:** *"일본 애니메이션 스타일로 한번 그려볼래?"* (*"Try drawing something in Japanese anime style"*)
+> - **Prompt:** *"Try drawing something in Japanese anime style."*
 > - **Model:** Gemini 4 Neon (High) via Antigravity (`drawing-mcp`)
 
 <!-- anime:start -->
