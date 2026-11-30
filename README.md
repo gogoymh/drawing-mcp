@@ -2,9 +2,16 @@
 
 # 🎨 drawing-mcp
 
-### A Procreate-inspired paint studio for AI agents over MCP.
+### Give your agents a canvas and a brush.
 
-Give AI agents a real canvas, 25 expressive brushes, RGBA layers, Apple Pencil pressure, symmetry guides, live browser preview, pure vector SVG export, frame-by-frame animation &amp; global Unicode typography — **with zero runtime dependencies.**
+<!-- hard:start -->
+<img src="examples/hard/hero.gif" width="560" alt="Nine 1024x1024 illustrations painted stroke by stroke by an AI agent">
+
+<sub>Nine 1024×1024 pictures, each painted stroke by stroke by an agent through <code>drawing-mcp</code> · <a href="examples/hard/timelapse.gif">see the prompts</a></sub>
+<!-- hard:end -->
+
+Layers, pressure, a palette and undo — the same tools people draw with.<br>
+Watch it paint stroke by stroke, then export PNG, SVG, stickers or video.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-2563eb.svg?style=flat-square)](LICENSE)
 [![Node.js >= 18](https://img.shields.io/badge/Node.js-%E2%89%A5%2018-16a34a?style=flat-square&logo=node.js&logoColor=white)](package.json)
@@ -12,42 +19,45 @@ Give AI agents a real canvas, 25 expressive brushes, RGBA layers, Apple Pencil p
 [![MCP Tools](https://img.shields.io/badge/MCP-45%20Tools-7c3aed?style=flat-square)](#tools)
 [![Brushes](https://img.shields.io/badge/Brushes-25-ea580c?style=flat-square)](#brushes)
 
+**Works with** Claude · Codex · Antigravity · Grok · Muse · OpenClaw · Hermes — and any MCP client
+
 [Quick Start](#quick-start) · [Showcase](#showcase) · [Why drawing-mcp?](#why-drawing-mcp) · [How It Works](#how-it-works) · [Brushes](#brushes) · [Tools](#tools) · [Benchmark](#benchmark-watch-an-agent-paint) · [License](#license)
 
 </div>
-
-<!-- hard:start -->
-<p align="center"><img src="examples/hard/timelapse.gif" alt="Timelapse of 9 1024x1024 drawings, each painted stroke by stroke by an agent"></p>
-<p align="center"><sub>Nine <b>1024×1024</b> illustrations painted stroke by stroke by Claude through <code>drawing-mcp</code> — real brushes, gradients, layers &amp; symmetry, zero image-generation APIs.</sub></p>
-<!-- hard:end -->
 
 ---
 
 ## Why drawing-mcp?
 
-Most AI visuals are either black-box image diffusion (impossible to watch, direct, or edit stroke by stroke) or brittle hand-coded SVGs. **`drawing-mcp` hands the agent an actual artist's studio** — and lets you watch and critique every layer in real time.
+When people draw, they don't get the picture in one go. They sketch, block in color, add detail on a new layer, step back, and fix what looks off. `drawing-mcp` started from a simple idea: **let an agent use a drawing app the way a person does.** Every brush stroke is a tool call you can watch, point at, and undo — so the finished piece comes with editable layers and a replayable history, not just pixels.
 
 | | |
 |---|---|
-| **🖌️ Real Studio Brushes &amp; Pressure** | 25 painterly brushes (`ink`, `oil`, `watercolor`, `charcoal`, `neon`, `smudge`…) with `[x, y, pressure]` curves, Drawing Assist symmetry, and zero primitive `draw_shape` crutches. |
+| **🖌️ Real Studio Brushes &amp; Pressure** | 25 painterly brushes (`ink`, `oil`, `watercolor`, `charcoal`, `neon`, `smudge`…) with `[x, y, pressure]` curves and symmetry guides. Shapes are painted by hand, not stamped. |
 | **👀 Live Preview &amp; Visual Feedback** | Every stroke streams live to a browser canvas over SSE. Click a spot or drag a box to leave feedback; the agent fixes it and returns before/after crops. |
 | **📐 Pure Vector SVG &amp; Global Text** | Export layered, zero-raster scalable SVGs (`save_svg`, live `/canvas.svg`) and render typography in **any script** — Latin, CJK, Arabic/RTL, Hindi, Thai, Cyrillic, Greek &amp; Emoji. |
 | **🎬 Frame Animation &amp; 2K Video** | Build multi-layer animations with `tween_frames`, onion skinning, and `allFrames` effects. Export transparent WebP/APNG stickers, looping GIFs, or 2K H.264 MP4 shorts. |
 | **⚡ Zero Runtime Dependencies** | Plain ES modules on Node ≥ 18 with pure-JS PNG, APNG, GIF &amp; SVG encoders. Only optional `ffmpeg` (MP4) and `img2webp` (WebP). |
-| **🔌 Works With Any MCP Client** | Plug straight into Claude Code, Claude Desktop, Cursor, Windsurf, Codex, Gemini CLI, or any Model Context Protocol host. |
+| **🔌 Works With Any MCP Client** | Plug into Claude, Codex, Antigravity, Grok, Muse, OpenClaw, Hermes, Cursor, or any other Model Context Protocol host. |
 
 ---
 
 ## Quick start
 
-### Claude Code
-
 ```bash
 git clone https://github.com/gogoymh/drawing-mcp.git
-claude mcp add drawing -- node /path/to/drawing-mcp/src/server.js
 ```
 
-### Claude Desktop · Cursor · Windsurf · Any MCP Client
+### Claude Code · Codex
+
+```bash
+claude mcp add drawing -- node /path/to/drawing-mcp/src/server.js
+codex mcp add drawing -- node /path/to/drawing-mcp/src/server.js
+```
+
+### Antigravity · Grok · Muse · OpenClaw · Hermes · any MCP client
+
+Add the server to the agent's MCP config:
 
 ```json
 {
@@ -70,7 +80,7 @@ claude mcp add drawing -- node /path/to/drawing-mcp/src/server.js
 
 ## Showcase
 
-Every artwork below was **painted directly by Claude through `drawing-mcp` tool calls** — no scripts, no image-gen models, no post-processing.
+Every artwork below was **painted directly by an agent through `drawing-mcp` tool calls** — no scripts, no image-gen models, no post-processing.
 
 ### 1. Scalable Vector SVG &amp; Global Unicode Typography
 
@@ -112,7 +122,29 @@ Every artwork below was **painted directly by Claude through `drawing-mcp` tool 
 <p align="center"><a href="examples/reel/reel.mp4"><b>Watch full 2K MP4 (reel.mp4)</b></a> · 1440×2560 (9:16) · H.264 · 24 fps · 120 frames · 5 s · ready for YouTube Shorts, Instagram Reels &amp; TikTok</p>
 <!-- reel:end -->
 
-### 4. `256×256` Quick Gallery
+### 4. Anime Illustration Timelapse (`800×1000` · `save_timelapse`)
+
+> [!TIP]
+> **Same prompt, two models.** Both agents got only *"Try drawing something in Japanese anime style."* and painted through `drawing-mcp`.
+
+<!-- anime:start -->
+<table align="center">
+<tr>
+<th align="center">Gemini 4 Neon (High) · Antigravity</th>
+<th align="center">Claude Opus 5.5 · Claude Code</th>
+</tr>
+<tr>
+<td align="center"><a href="examples/showcase/anime-sakura-sunset.png"><img src="examples/showcase/anime-sakura-sunset-timelapse.gif" width="360" alt="Timelapse of a Japanese anime golden-hour portrait with sakura blossoms painted stroke by stroke"></a></td>
+<td align="center"><a href="examples/showcase/anime-festival-night-opus.png"><img src="examples/showcase/anime-festival-night-opus-timelapse.gif" width="360" alt="Timelapse of a Japanese anime girl in a yukata at a summer night festival with fireworks and paper lanterns, painted stroke by stroke"></a></td>
+</tr>
+<tr>
+<td align="center"><b>Golden Hour Sakura Breeze</b><br><sub>25 layers · 307 steps · <a href="examples/showcase/anime-sakura-sunset-timelapse.gif">gif</a> · <a href="examples/showcase/anime-sakura-sunset.png">png</a></sub></td>
+<td align="center"><b>Summer Festival Night</b><br><sub>15 layers · 200 steps · <a href="examples/showcase/anime-festival-night-opus-timelapse.gif">gif</a> · <a href="examples/showcase/anime-festival-night-opus.png">png</a></sub></td>
+</tr>
+</table>
+<!-- anime:end -->
+
+### 5. `256×256` Quick Gallery
 
 <!-- examples:start -->
 <p align="center"><img src="examples/timelapse.gif" alt="Timelapse of 9 256x256 drawings, each painted stroke by stroke by an agent"></p>
@@ -134,7 +166,7 @@ flowchart LR
     S -- "PNG · SVG · WebP · APNG · GIF · 2K MP4" --> O["Finished Artwork"]
 ```
 
-1. **Set the stage.** `new_canvas` opens an MCP elicitation form if **width, height, or subject** is missing.
+1. **Set the stage.** `new_canvas` never stops to ask: leave out the size and it opens a 512×512 canvas.
 2. **Watch live.** `new_canvas` returns a local browser URL (`http://127.0.0.1:<port>/`) showing every stroke over SSE, the layer stack, active brush, and live `/canvas.svg`.
 3. **Paint in layers.** Background, rough forms, details, and lighting — with 25 brushes, pressure curves, symmetry guides, alpha lock, clipping masks, and 17 blend modes.
 4. **Critique &amp; refine.** `view_canvas` returns a PNG (with optional `crop`, `grid`, `guides`, `onionSkin`, or `sheet`) so the agent inspects its own work and refines with `erase`, `adjust_layer`, `undo` / `redo`.
@@ -157,20 +189,7 @@ flowchart LR
 
 ## Brushes
 
-25 expressive brushes across five families — all supporting inline `size`, `opacity`, `hardness`, `taper`, `pressureOpacity`, nib `angle`, and per-point `[x, y, pressure]` Apple Pencil sensitivity.
-
-| Family | Brushes |
-|---|---|
-| **Lines** | `pencil` · `pixel` · `pen` · `ink` · `calligraphy` · `dashed` · `dotted` |
-| **Paint** | `marker` · `highlighter` · `brush` · `oil` · `dry_brush` · `watercolor` · `crayon` · `charcoal` |
-| **Effects** | `airbrush` · `splatter` · `sparkle` · `neon` · `rainbow` |
-| **Blend** | `smudge` · `blur` |
-| **Erasers** | `eraser` · `soft_eraser` · `pixel_eraser` |
-
-<details>
-<summary><b>🎨 View stroke samples for all 25 brushes</b></summary>
-
-<br>
+25 expressive brushes across five families — all supporting inline `size`, `opacity`, `hardness`, `taper`, `pressureOpacity`, nib `angle`, and per-point `[x, y, pressure]` sensitivity.
 
 <!-- brushes:start -->
 **Lines**
@@ -224,8 +243,6 @@ flowchart LR
 | <img src="assets/brush-pixel_eraser.png" width="200" alt="pixel_eraser brush sample"> | `pixel_eraser` | Square, aliased eraser that clears whole pixels. Pixel art cleanup. |
 <!-- brushes:end -->
 
-</details>
-
 **Colors:** Built-in palette names (`red`, `sky`, `skin`, …), custom swatches saved via `manage_palette` / `pick_color`, `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgba(r, g, b, a)`, `hsl(h, s%, l%)` / `hsla(h, s%, l%, a)`, or `[r, g, b, a]`.
 
 ---
@@ -250,21 +267,21 @@ flowchart LR
 | Tool | What it does |
 |---|---|
 | `new_canvas` / `load_image` | Create an empty RGBA canvas (asks the user if size or subject is missing) / load an existing PNG as a canvas or layer |
-| `transform_canvas` | Procreate canvas actions: `flip` horizontal/vertical, `rotate` 90/180/270°, `crop`, or `resize` (`scale` artwork or `canvas` bounds) |
+| `transform_canvas` | Canvas actions: `flip` horizontal/vertical, `rotate` 90/180/270°, `crop`, or `resize` (`scale` artwork or `canvas` bounds) |
 | `new_animation` | Frame-by-frame mode: e.g. 24 or 30 frames at 12–30 fps, each frame its own layered canvas |
 | `select_frame` / `next_frame` | Switch to a frame (`copyFrom`, `clearLayers`) / advance to the next frame carrying unchanged layers forward |
 | `tween_frames` | Interpolate a layer across `startFrame..endFrame` with `linear`, `ease_in`, `ease_out`, `ease_in_out`, `ping_pong` or `sine` (`seamless`, `wrap`) |
 | `batch` | Run many drawing, layer or frame steps in one call to cut round-trips |
 | `get_palette` / `manage_palette` | Inspect brushes/state; save custom named swatches, mix colors, and generate color harmonies (`shading`, `complementary`, `analogous`, `triadic`, …) |
 | `select_brush` / `select_color` / `pick_color` | Choose default brush/color, or eyedropper-sample `(x, y)` (with optional radius average) from the canvas or a layer |
-| `set_symmetry` | Procreate Drawing Assist symmetry guide (`vertical`, `horizontal`, `quadrant`, `radial` + kaleidoscope `mirror`) |
-| `set_selection` | Procreate Selection mask (`shape`, `fromLayer`, `magicWand`, `feather`, `add`/`subtract`/`intersect`, `invert`, `clear`) |
+| `set_symmetry` | Symmetry guide (`vertical`, `horizontal`, `quadrant`, `radial` + kaleidoscope `mirror`) |
+| `set_selection` | Selection mask (`shape`, `fromLayer`, `magicWand`, `feather`, `add`/`subtract`/`intersect`, `invert`, `clear`) |
 | `stroke` | Drag a brush through `[x, y]` or pressure-sensitive `[x, y, pressure]` points (`smooth` splines, `closed` loops, `quadratic`/`cubic` Beziers, multi-stroke batches) |
 | `draw_gradient` | Multi-stop `linear` or `radial` gradient across the canvas or clipped inside a region |
 | `draw_text` | Global Unicode typography — renders any language &amp; script (Latin, CJK, Arabic/RTL, Indic, Thai, Cyrillic, Greek, Emoji) with `sans`, `round`, `bold`, `serif`, `mono`, `pixel`, custom `fontFamily`, alignment, wrapping, rotation, and sticker `outlineColor` |
-| `fill` | Paint bucket (ColorDrop) with tolerance, `referenceLayer` / `sampleAll` lineart coloring, and `expand` anti-alias gap fill |
+| `fill` | Paint bucket with tolerance, `referenceLayer` / `sampleAll` lineart coloring, and `expand` anti-alias gap fill |
 | `erase` | Erase a path (`smooth`/`curve`/pressure), a shape, or a whole layer in one call; the selected brush and color stay |
-| `layer_effect` / `adjust_layer` | Euclidean `outline`, `shadow`, `glow` effects (`allFrames: true` for animations); Procreate Adjustments (`hue`, `saturation`, `lightness`, `brightness`, `contrast`, `temperature`, Gaussian `blur`, `noise`, `grayscale`, `invert`, `posterize`) |
+| `layer_effect` / `adjust_layer` | Euclidean `outline`, `shadow`, `glow` effects (`allFrames: true` for animations); adjustments (`hue`, `saturation`, `lightness`, `brightness`, `contrast`, `temperature`, Gaussian `blur`, `noise`, `grayscale`, `invert`, `posterize`) |
 | `get_pixel` | Read one RGBA pixel of the picture or of one layer |
 | `add_layer` / `set_layer` | Add or update layers: visibility, opacity, rename, 17 `blendMode`s (`normal`, `multiply`, `screen`, `overlay`, `add`, `darken`, `lighten`, `color_dodge`, `color_burn`, `soft_light`, `hard_light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`), `alphaLock`, `clipToBelow` |
 | `move_layer` / `duplicate_layer` | Reorder layers (`up`, `down`, `top`, `bottom`, `above`, `below`, index) / duplicate a layer with pixels, vector ops, and flags |

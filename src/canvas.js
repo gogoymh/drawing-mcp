@@ -10,6 +10,8 @@ const UNDO_LIMIT = 30;
 const UNDO_BYTES = 96 * 1024 * 1024;
 /** Deflated copy of each raw layer buffer already packed, so a buffer shared by many frames is compressed once. */
 const packedOf = new WeakMap();
+/** Whether a layer's held ops redraw exactly its pixels, keyed by the ops array (checked once per ops/pixels pair). */
+const opsFaithful = new WeakMap();
 
 /** Pixels of a layer, inflating a packed one (a fresh buffer each call). */
 export function layerPixels(l) {
@@ -1453,7 +1455,33 @@ export class Canvas {
     }
   }
 
-  /** Transform one layer in place: re-strokes held brush ops cleanly, or warps/wraps pixels when ops are empty or raster-only. */
+  /**
+   * True when replaying a layer's held ops onto a blank buffer gives back its pixels. It is false when the layer also holds
+   * raster paint the ops do not describe (a loaded image, a duplicated or adjusted layer, paint confined by a selection):
+   * re-stroking those ops alone would drop that paint, so the layer must be warped as pixels instead.
+   * Returns from transformLayer say which path ran: 'ops' (re-stroked), 'pixels' (warped) or 'wrap'.
+   */
+  opsReproduce(index, srcLayer = this.layers[index]) {
+    const pixels = srcLayer.data ?? srcLayer.z;
+    const hit = opsFaithful.get(srcLayer.ops);
+    if (hit && hit.pixels === pixels) return hit.ok;
+    const saved = this.layers[index];
+    let ok = false;
+    try {
+      this.layers[index] = { ...srcLayer };
+      this.replayOps(index, srcLayer.ops);
+      const got = this.layers[index].data, want = layerPixels(srcLayer);
+      let off = 0;
+      for (let i = 0; i < want.length; i++) if (Math.abs(got[i] - want[i]) > 2 && ++off > want.length / 10000) break;
+      ok = off <= want.length / 10000;
+    } finally {
+      this.layers[index] = saved;
+    }
+    opsFaithful.set(srcLayer.ops, { pixels, ok });
+    return ok;
+  }
+
+  /** Transform one layer in place: re-strokes held brush ops cleanly when they reproduce the layer, otherwise warps/wraps its pixels. */
   transformLayer(index, { dx = 0, dy = 0, scaleX = 1, scaleY = 1, flipX = false, flipY = false, rotate = 0, anchor, wrap = false, opacity } = {}, srcLayer = this.layers[index]) {
     const sx = flipX ? -(+scaleX) : +scaleX;
     const sy = flipY ? -(+scaleY) : +scaleY;
@@ -1462,20 +1490,22 @@ export class Canvas {
     if (wrap) {
       const data = shiftPixels(layerPixels(srcLayer), this.width, this.height, +dx, +dy, true, dst.paper);
       this.layers[index] = { ...dst, opacity: nextOpacity, data, ops: [] };
-      return;
+      return 'wrap';
     }
-    const b = this.layerBounds(index, srcLayer);
+    const restroke = !!srcLayer.ops?.length && this.opsReproduce(index, srcLayer);
+    const b = this.layerBounds(index, restroke ? srcLayer : { ...srcLayer, ops: [] });
     const [ax, ay] = Array.isArray(anchor) && anchor.length >= 2 ? [+anchor[0], +anchor[1]] : [b.cx, b.cy];
-    if (srcLayer.ops?.length) {
+    if (restroke) {
       const ops = transformOps(srcLayer.ops, { dx: +dx, dy: +dy, scaleX: sx, scaleY: sy, rotate: +rotate, ax, ay });
       this.layers[index] = { ...dst, opacity: nextOpacity };
       this.replayOps(index, ops);
-      return;
+      return 'ops';
     }
     const data = (+rotate === 0 && sx === 1 && sy === 1)
       ? shiftPixels(layerPixels(srcLayer), this.width, this.height, +dx, +dy, false, dst.paper)
       : warpPixels(layerPixels(srcLayer), this.width, this.height, { dx: +dx, dy: +dy, scaleX: sx, scaleY: sy, rotate: +rotate, ax, ay }, dst.paper);
     this.layers[index] = { ...dst, opacity: nextOpacity, data, ops: [] };
+    return 'pixels';
   }
 }
 

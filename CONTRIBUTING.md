@@ -4,7 +4,7 @@ Thanks for helping make `drawing-mcp` a better paint studio for AI agents!
 
 ## Philosophy
 
-- **Real studio tools, not shortcuts.** Agents should paint with brushes, gradients, layers, masks, and typography — just like an illustrator in Procreate.
+- **Real studio tools, not shortcuts.** Agents should paint with brushes, gradients, layers, masks, and typography — the same way a person works in a drawing app.
 - **Zero runtime dependencies.** Keep `package.json` free of third-party runtime packages. Encoders (PNG, APNG, GIF, SVG) and the canvas engine live in plain ES modules under `src/` and target Node ≥ 18.
 - **Global by default.** Features like `draw_text` should work across all languages and scripts without hardcoding locale assumptions.
 
