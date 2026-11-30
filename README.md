@@ -7,7 +7,7 @@
 <!-- hard:start -->
 <img src="examples/hard/hero.gif" width="560" alt="Nine 1024x1024 illustrations painted stroke by stroke by an AI agent">
 
-<sub>Nine 1024×1024 pictures, each painted stroke by stroke by Claude through <code>drawing-mcp</code> · <a href="examples/hard/timelapse.gif">see the prompts</a></sub>
+<sub>Nine 1024×1024 pictures, each painted stroke by stroke by an agent through <code>drawing-mcp</code> · <a href="examples/hard/timelapse.gif">see the prompts</a></sub>
 <!-- hard:end -->
 
 Layers, pressure, a palette and undo — the same tools people draw with.<br>
@@ -18,6 +18,8 @@ Watch it paint stroke by stroke, then export PNG, SVG, stickers or video.
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0-0d9488?style=flat-square)](package.json)
 [![MCP Tools](https://img.shields.io/badge/MCP-45%20Tools-7c3aed?style=flat-square)](#tools)
 [![Brushes](https://img.shields.io/badge/Brushes-25-ea580c?style=flat-square)](#brushes)
+
+**Works with** Claude · Codex · Antigravity · Grok · Muse · OpenClaw · Hermes — and any MCP client
 
 [Quick Start](#quick-start) · [Showcase](#showcase) · [Why drawing-mcp?](#why-drawing-mcp) · [How It Works](#how-it-works) · [Brushes](#brushes) · [Tools](#tools) · [Benchmark](#benchmark-watch-an-agent-paint) · [License](#license)
 
@@ -36,20 +38,26 @@ When people draw, they don't get the picture in one go. They sketch, block in co
 | **📐 Pure Vector SVG &amp; Global Text** | Export layered, zero-raster scalable SVGs (`save_svg`, live `/canvas.svg`) and render typography in **any script** — Latin, CJK, Arabic/RTL, Hindi, Thai, Cyrillic, Greek &amp; Emoji. |
 | **🎬 Frame Animation &amp; 2K Video** | Build multi-layer animations with `tween_frames`, onion skinning, and `allFrames` effects. Export transparent WebP/APNG stickers, looping GIFs, or 2K H.264 MP4 shorts. |
 | **⚡ Zero Runtime Dependencies** | Plain ES modules on Node ≥ 18 with pure-JS PNG, APNG, GIF &amp; SVG encoders. Only optional `ffmpeg` (MP4) and `img2webp` (WebP). |
-| **🔌 Works With Any MCP Client** | Plug straight into Claude Code, Claude Desktop, Cursor, Windsurf, Codex, Gemini CLI, or any Model Context Protocol host. |
+| **🔌 Works With Any MCP Client** | Plug into Claude, Codex, Antigravity, Grok, Muse, OpenClaw, Hermes, Cursor, or any other Model Context Protocol host. |
 
 ---
 
 ## Quick start
 
-### Claude Code
-
 ```bash
 git clone https://github.com/gogoymh/drawing-mcp.git
-claude mcp add drawing -- node /path/to/drawing-mcp/src/server.js
 ```
 
-### Claude Desktop · Cursor · Windsurf · Any MCP Client
+### Claude Code · Codex
+
+```bash
+claude mcp add drawing -- node /path/to/drawing-mcp/src/server.js
+codex mcp add drawing -- node /path/to/drawing-mcp/src/server.js
+```
+
+### Antigravity · Grok · Muse · OpenClaw · Hermes · any MCP client
+
+Add the server to the agent's MCP config:
 
 ```json
 {
@@ -72,7 +80,7 @@ claude mcp add drawing -- node /path/to/drawing-mcp/src/server.js
 
 ## Showcase
 
-Every artwork below was **painted directly by Claude through `drawing-mcp` tool calls** — no scripts, no image-gen models, no post-processing.
+Every artwork below was **painted directly by an agent through `drawing-mcp` tool calls** — no scripts, no image-gen models, no post-processing.
 
 ### 1. Scalable Vector SVG &amp; Global Unicode Typography
 
