@@ -1,7 +1,7 @@
 {
   "name": "drawing-mcp",
   "version": "0.1.0",
-  "description": "A drawing app built for AI agents over MCP — 25 brushes, RGBA layers, pressure, symmetry, live preview, SVG export, animation & global typography with zero dependencies.",
+  "description": "Give your agents a canvas and a brush over MCP — 25 brushes, RGBA layers, pressure, symmetry, live preview, SVG export, animation & global typography with zero dependencies.",
   "type": "module",
   "bin": {
     "drawing-mcp": "src/server.js"

@@ -2,7 +2,7 @@
 
 # 🎨 drawing-mcp
 
-### A drawing app built for AI agents.
+### Give your agents a canvas and a brush.
 
 <!-- hard:start -->
 <img src="examples/hard/hero.gif" width="560" alt="Nine 1024x1024 illustrations painted stroke by stroke by an AI agent">
@@ -10,7 +10,7 @@
 <sub>Nine 1024×1024 pictures, each painted stroke by stroke by Claude through <code>drawing-mcp</code> · <a href="examples/hard/timelapse.gif">see the prompts</a></sub>
 <!-- hard:end -->
 
-The tools people draw with, handed to an AI agent.<br>
+Layers, pressure, a palette and undo — the same tools people draw with.<br>
 Watch it paint stroke by stroke, then export PNG, SVG, stickers or video.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-2563eb.svg?style=flat-square)](LICENSE)
