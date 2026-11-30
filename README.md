@@ -158,26 +158,30 @@ Palette names (`red`, `sky`, `skin`, …), `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgba
 
 | Tool | What it does |
 |---|---|
-| `new_canvas` | Create the RGBA canvas (asks the user if size or subject is missing) |
+| `new_canvas` / `load_image` | Create an empty RGBA canvas (asks the user if size or subject is missing) / load an existing PNG as a canvas or layer |
 | `new_animation` | Frame-by-frame mode: e.g. 24 or 30 frames at 24 or 30 fps, each frame its own layered canvas |
-| `select_frame` | Draw on another frame; `copyFrom` starts it as a copy of an earlier one |
-| `get_palette` | Brushes, colors, and current state |
-| `select_brush` / `select_color` | Choose what to paint with |
-| `stroke` | Drag the brush through points; batch many strokes in one call |
-| `draw_shape` | Rectangle, ellipse, polygon: filled and/or outlined |
-| `fill` | Paint bucket with tolerance |
+| `select_frame` / `next_frame` | Switch to a frame (`copyFrom`, `clearLayers`) / advance to the next frame carrying unchanged layers forward |
+| `tween_frames` | Interpolate a layer across `startFrame..endFrame` with `linear`, `ease_in`, `ease_out`, `ease_in_out`, `ping_pong` or `sine` (`seamless`, `wrap`) |
+| `batch` | Run many drawing, layer or frame steps in one call to cut round-trips |
+| `get_palette` | Brushes, colors, blend modes, and current state |
+| `select_brush` / `select_color` | Choose default brush and color (`stroke`, `draw_shape` and `fill` also accept inline `brush`, `size`, `color`, `layer`) |
+| `stroke` | Drag a brush through points (`smooth` Catmull-Rom splines, `quadratic`/`cubic` Bezier curves, multi-stroke batches) |
+| `draw_shape` | `rectangle`, `rounded_rectangle`, `ellipse`, `arc`, `polygon` (with `angle` rotation and `smooth` closed splines) |
+| `draw_gradient` | Multi-stop `linear` or `radial` gradient across the canvas or clipped inside any shape |
+| `draw_text` | Scalable ASCII, symbol and Korean Hangul text (`sans`, `round`, `bold`, `pixel`, alignment, wrapping, rotation, sticker `outlineColor`) |
+| `fill` | Paint bucket with tolerance and inline `color`/`layer` |
 | `erase` | Erase a path, a shape, or a whole layer in one call; the selected brush and color stay |
+| `layer_effect` | Euclidean `outline` (sticker border), drop `shadow`, or outer `glow` on one layer or across `"all"` visible layers |
 | `get_pixel` | Read one RGBA pixel of the picture or of one layer |
-| `add_layer` | New transparent layer above the active one |
-| `select_layer` | Choose which layer the brush paints on |
-| `set_layer` | Hide/show, opacity, rename |
-| `merge_layers` | Merge down, or `all: true` to flatten |
-| `delete_layer` / `list_layers` | Drop a layer / see the stack |
+| `add_layer` / `set_layer` | Add or update layers: visibility, opacity, rename, `blendMode` (`normal`, `multiply`, `screen`, `overlay`, `add`), `alphaLock`, `clipToBelow` |
+| `select_layer` / `list_layers` / `get_layer` | Pick active layer / list stack / inspect held strokes and bounds |
+| `copy_layer` / `transform_layer` | Copy layers across frames / shift, scale, rotate or edge-wrap held strokes without blur |
+| `merge_layers` / `delete_layer` | Merge down (`all: true` to flatten) / drop a layer |
 | `undo` | Step back (10 levels, layer changes included) |
-| `view_canvas` | See the picture (or one layer) as a PNG, auto-upscaled when small |
+| `view_canvas` | View picture or one layer as PNG, with `crop` zoom, coordinate `grid`, animation `onionSkin`, or multi-frame `sheet` |
 | `save_canvas` | Write the flattened PNG file |
 | `save_frames` / `save_animation` | Write every frame as numbered RGBA PNGs / as an animated WebP (`.webp`, needs `img2webp`) or looping APNG (`.png`) at the set fps |
-| `save_video` | Write the animation as an H.264 MP4 for Reels, Shorts and TikTok (`loops`, `scale`, `background`; needs ffmpeg) |
+| `save_video` | Write the animation as an H.264 MP4 for Reels, Shorts and TikTok (`loops`, `scale`, `background`, optional `audio` muxing; needs ffmpeg) |
 | `save_timelapse` | Write the whole process, blank canvas to last stroke, as an animated GIF |
 | `get_feedback` | Read the user's preview comments with their coordinates, plus the canvas with each spot outlined |
 | `resolve_feedback` | Mark comments handled, with an optional reply; the page shows a before/after crop and a Reopen button that asks for a reason |

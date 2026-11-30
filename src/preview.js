@@ -26,7 +26,7 @@ main{flex:1;display:flex;min-height:0}
 #stage{flex:1;display:grid;place-items:center;padding:24px;min-width:0}
 #frame{max-width:100%;max-height:100%;border-radius:12px;overflow:hidden;box-shadow:0 8px 32px rgba(0,0,0,.18);
 background:conic-gradient(var(--chk) 25%,var(--card) 0 50%,var(--chk) 0 75%,var(--card) 0) 0 0/16px 16px}
-#img{display:block;max-width:calc(100vw - 300px);max-height:calc(100vh - 110px);image-rendering:pixelated}
+#img{display:block;max-width:calc(100vw - 300px);max-height:calc(100vh - 110px);width:auto;height:auto;image-rendering:pixelated}
 aside{width:240px;border-left:1px solid var(--line);padding:16px;overflow:auto;background:var(--card)}
 h2{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin:0 0 8px}
 ol{list-style:none;margin:0 0 20px;padding:0;display:flex;flex-direction:column-reverse;gap:2px}
@@ -76,10 +76,10 @@ const s=await (await fetch('state')).json();if(!s.width){shown=r;break}
 await new Promise((ok)=>{const im=new Image();im.onload=im.onerror=()=>{$('img').src=im.src;ok()};frame=s.animation?s.animation.frame:null;if(!s.animation)playing=false;document.body.classList.toggle('playing',playing);
 $('play').classList.toggle('on',!!s.animation);$('play').classList.toggle('go',playing);$('play').textContent=playing?'Show frame':'Play';
 im.src=(playing?'animation.png':'canvas.png')+'?rev='+s.rev});
-const sc=Math.max(1,Math.floor(512/Math.max(s.width,s.height)));$('img').style.width=s.width*sc+'px';
+const sc=Math.floor(512/Math.max(s.width,s.height));$('img').style.width=sc>1?s.width*sc+'px':'';$('img').style.imageRendering=sc>1?'pixelated':'auto';
 $('subj').textContent=s.subject?'· '+s.subject:'';$('meta').textContent=s.width+'×'+s.height+(s.animation?(playing?' · all '+s.animation.frameCount+' frames':' · frame '+s.animation.frame+'/'+s.animation.frameCount)+' · '+s.animation.fps+' fps':'')+' · rev '+s.rev;
 $('layers').innerHTML=s.layers.map(l=>'<li class="'+(l.active?'on ':'')+(l.visible?'':'off')+'"><span></span><span></span></li>').join('');
-[...$('layers').children].forEach((li,i)=>{li.children[0].textContent=s.layers[i].name;li.children[1].textContent=Math.round(s.layers[i].opacity*100)+'%'});
+[...$('layers').children].forEach((li,i)=>{const l=s.layers[i];li.children[0].textContent=(l.clipToBelow?'↳ ':'')+l.name+(l.alphaLock?' [lock]':'')+(l.blendMode?' · '+l.blendMode:'');li.children[1].textContent=Math.round(l.opacity*100)+'%'});
 $('brush').innerHTML='<span id="sw"></span><span></span>';$('sw').style.background='rgba('+s.color.slice(0,3).join(',')+','+s.color[3]/255+')';
 $('brush').lastChild.textContent=s.brush;const nd=s.width+'x'+s.height;if(!dims||dims.k!==nd){dims={w:s.width,h:s.height,k:nd}}drawMarks();shown=s.rev>=want?s.rev:r;}}finally{busy=false}}
 let dims=null,items=[],draft=null,drag=null;
@@ -212,7 +212,7 @@ export function startPreview({ board, log = () => {}, port = 0, host = '127.0.0.
       if (!board.animation) { res.writeHead(404, { 'content-type': 'text/plain' }).end('No animation'); return; }
       if (movie.rev !== board.rev || !movie.png) {
         const t = Date.now();
-        movie = { rev: board.rev, png: board.animationPNG() };
+        movie = { rev: board.rev, png: board.animationPNG(512) };
         log(`preview encoded animation rev ${board.rev} (${board.animation.frames.length} frames, ${movie.png.length} bytes) in ${Date.now() - t}ms`);
       }
       res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store', 'x-rev': String(movie.rev) }).end(movie.png);

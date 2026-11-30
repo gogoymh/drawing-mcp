@@ -91,10 +91,10 @@ function paeth(a, b, c) {
   return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
 }
 
-/** Decode an 8-bit RGBA, non-interlaced PNG into { width, height, data }. */
+/** Decode a non-interlaced PNG (RGBA, RGB, grayscale, grayscale+alpha, or indexed palette) into { width, height, data }. */
 export function decodePNG(buf) {
   if (!buf.subarray(0, 8).equals(SIGNATURE)) throw new Error('Not a PNG file');
-  let pos = 8, width = 0, height = 0;
+  let pos = 8, width = 0, height = 0, bitDepth = 8, colorType = 6, plte = null, trns = null;
   const idat = [];
   while (pos < buf.length) {
     const len = buf.readUInt32BE(pos);
@@ -103,25 +103,80 @@ export function decodePNG(buf) {
     if (type === 'IHDR') {
       width = data.readUInt32BE(0);
       height = data.readUInt32BE(4);
-      if (data[8] !== 8 || data[9] !== 6 || data[12] !== 0) throw new Error('Only 8-bit RGBA non-interlaced PNG is supported');
-    } else if (type === 'IDAT') idat.push(data);
+      bitDepth = data[8];
+      colorType = data[9];
+      if (data[12] !== 0) throw new Error('Interlaced PNG is not supported');
+      const okDepth = colorType === 3 ? [1, 2, 4, 8].includes(bitDepth) : bitDepth === 8;
+      if (!okDepth || ![0, 2, 3, 4, 6].includes(colorType)) {
+        throw new Error(`Unsupported PNG format (bitDepth=${bitDepth}, colorType=${colorType})`);
+      }
+    } else if (type === 'PLTE') plte = data;
+    else if (type === 'tRNS') trns = data;
+    else if (type === 'IDAT') idat.push(data);
     else if (type === 'IEND') break;
     pos += 12 + len;
   }
   const raw = inflateSync(Buffer.concat(idat));
-  const stride = width * 4;
-  const out = new Uint8ClampedArray(stride * height);
+  if (colorType === 6 && bitDepth === 8) {
+    const stride = width * 4;
+    const out = new Uint8ClampedArray(stride * height);
+    for (let y = 0; y < height; y++) {
+      const f = raw[y * (stride + 1)];
+      const src = y * (stride + 1) + 1;
+      const row = y * stride;
+      if (f === 0) { out.set(raw.subarray(src, src + stride), row); continue; }
+      for (let x = 0; x < stride; x++) {
+        const a = x >= 4 ? out[row + x - 4] : 0;
+        const b = y > 0 ? out[row - stride + x] : 0;
+        const c = x >= 4 && y > 0 ? out[row - stride + x - 4] : 0;
+        const v = raw[src + x];
+        out[row + x] = f === 1 ? v + a : f === 2 ? v + b : f === 3 ? v + ((a + b) >> 1) : v + paeth(a, b, c);
+      }
+    }
+    return { width, height, data: out };
+  }
+  const channels = colorType === 2 ? 3 : colorType === 4 ? 2 : 1;
+  const bpp = Math.max(1, Math.ceil((channels * bitDepth) / 8));
+  const rowBytes = Math.ceil((width * channels * bitDepth) / 8);
+  const unfilt = new Uint8Array(rowBytes * height);
   for (let y = 0; y < height; y++) {
-    const f = raw[y * (stride + 1)];
-    const src = y * (stride + 1) + 1;
-    const row = y * stride;
-    if (f === 0) { out.set(raw.subarray(src, src + stride), row); continue; }
-    for (let x = 0; x < stride; x++) {
-      const a = x >= 4 ? out[row + x - 4] : 0;
-      const b = y > 0 ? out[row - stride + x] : 0;
-      const c = x >= 4 && y > 0 ? out[row - stride + x - 4] : 0;
+    const f = raw[y * (rowBytes + 1)];
+    const src = y * (rowBytes + 1) + 1;
+    const row = y * rowBytes;
+    if (f === 0) { unfilt.set(raw.subarray(src, src + rowBytes), row); continue; }
+    for (let x = 0; x < rowBytes; x++) {
+      const a = x >= bpp ? unfilt[row + x - bpp] : 0;
+      const b = y > 0 ? unfilt[row - rowBytes + x] : 0;
+      const c = x >= bpp && y > 0 ? unfilt[row - rowBytes + x - bpp] : 0;
       const v = raw[src + x];
-      out[row + x] = f === 0 ? v : f === 1 ? v + a : f === 2 ? v + b : f === 3 ? v + ((a + b) >> 1) : v + paeth(a, b, c);
+      unfilt[row + x] = (f === 1 ? v + a : f === 2 ? v + b : f === 3 ? v + ((a + b) >> 1) : v + paeth(a, b, c)) & 0xff;
+    }
+  }
+  const out = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const row = y * rowBytes;
+    for (let x = 0; x < width; x++) {
+      const o = (y * width + x) * 4;
+      if (colorType === 2) {
+        const s = row + x * 3, r = unfilt[s], g = unfilt[s + 1], b = unfilt[s + 2];
+        const key = trns && trns.length >= 6 && r === trns[1] && g === trns[3] && b === trns[5];
+        out[o] = r; out[o + 1] = g; out[o + 2] = b; out[o + 3] = key ? 0 : 255;
+      } else if (colorType === 0) {
+        const g = unfilt[row + x];
+        const key = trns && trns.length >= 2 && g === trns[1];
+        out[o] = g; out[o + 1] = g; out[o + 2] = g; out[o + 3] = key ? 0 : 255;
+      } else if (colorType === 4) {
+        const s = row + x * 2;
+        out[o] = out[o + 1] = out[o + 2] = unfilt[s]; out[o + 3] = unfilt[s + 1];
+      } else if (colorType === 3) {
+        if (!plte) throw new Error('Indexed PNG missing PLTE chunk');
+        const perByte = 8 / bitDepth;
+        const byte = unfilt[row + Math.floor(x / perByte)];
+        const shift = (perByte - 1 - (x % perByte)) * bitDepth;
+        const idx = (byte >>> shift) & ((1 << bitDepth) - 1);
+        out[o] = plte[idx * 3] ?? 0; out[o + 1] = plte[idx * 3 + 1] ?? 0; out[o + 2] = plte[idx * 3 + 2] ?? 0;
+        out[o + 3] = trns && idx < trns.length ? trns[idx] : 255;
+      }
     }
   }
   return { width, height, data: out };

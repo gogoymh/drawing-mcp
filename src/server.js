@@ -12,27 +12,54 @@ import { Recorder } from './recorder.js';
 const SUPPORTED = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const SERVER_INFO = { name: 'drawing-mcp', title: 'Drawing MCP', version: '0.1.0' };
 
-const PROMPTS = [{
-  name: 'draw',
-  title: 'Draw a picture',
-  description: 'Ask for the canvas size and subject, then paint it with the brushes and palette.',
-  arguments: [
-    { name: 'subject', description: 'What to draw', required: false },
-    { name: 'width', description: 'Canvas width in px', required: false },
-    { name: 'height', description: 'Canvas height in px', required: false },
-  ],
-}];
+const PROMPTS = [
+  {
+    name: 'draw',
+    title: 'Draw a picture',
+    description: 'Ask for the canvas size and subject, then paint it with layers, gradients, curves and brushes.',
+    arguments: [
+      { name: 'subject', description: 'What to draw', required: false },
+      { name: 'width', description: 'Canvas width in px', required: false },
+      { name: 'height', description: 'Canvas height in px', required: false },
+    ],
+  },
+  {
+    name: 'animate',
+    title: 'Animate a loop or video',
+    description: 'Create a frame-by-frame animation, emoticon sticker or vertical video reel with layered motion and tweening.',
+    arguments: [
+      { name: 'subject', description: 'What to animate', required: false },
+      { name: 'width', description: 'Frame width in px', required: false },
+      { name: 'height', description: 'Frame height in px', required: false },
+      { name: 'frames', description: 'Frame count (e.g. 24)', required: false },
+      { name: 'fps', description: 'Frames per second (e.g. 12 or 24)', required: false },
+    ],
+  },
+];
 
 function drawPrompt({ subject, width, height } = {}) {
   const known = [width && height && `canvas ${width}x${height}`, subject && `subject "${subject}"`].filter(Boolean).join(', ');
   return [
     `You are painting in a paint app through the drawing-mcp tools.${known ? ` Given: ${known}.` : ''}`,
-    '1. Call new_canvas. Pass width, height and subject if you know them; otherwise leave them out and the user is asked.',
-    '2. Plan the picture in layers: background, big shapes, details, highlights. Give each its own layer with add_layer, so a mistake is fixed by erasing, hiding (set_layer) or deleting that layer instead of undoing.',
-    `3. For each layer pick a brush with select_brush (${Object.keys(BRUSHES).join(', ')}) and a color with select_color, then paint with draw_shape, stroke and fill.`,
-    '4. Call view_canvas after each layer, compare with the subject, and fix mistakes: erase removes a path, a shape or a whole layer without changing your brush; undo steps back.',
-    '5. When it looks right, save_canvas to a .png file and report the path. new_canvas returns a live preview link: share it with the user at the start. save_timelapse saves the whole process as a GIF.',
-    '6. The user can click or drag on the preview to leave comments. When a reply says there are new comments, call get_feedback, fix each spot, then resolve_feedback with a short reply. The user sees a before/after crop of each spot and can reopen it with a one-line reason; a reopened comment comes back in get_feedback with every earlier reply and reason, so try something different from what was rejected.',
+    '1. Call new_canvas (or load_image to start from an existing PNG). Leave width, height or subject out to ask the user.',
+    '2. Organize in layers (add_layer): sky/backdrop with draw_gradient, main silhouettes with draw_shape (supports angle, rounded_rectangle, arc, and smooth=true closed polygons), shading on clipToBelow=true / blendMode="multiply" or alphaLock=true layers, highlights on blendMode="screen"|"add" layers, and text with draw_text.',
+    `3. Save round-trips: pass inline brush, size, color and layer directly to stroke / draw_shape / fill, pass smooth=true or curve="cubic"|"quadratic" to stroke for clean curves, and group multi-step sequences into one batch call. Available brushes: ${Object.keys(BRUSHES).join(', ')}.`,
+    '4. Use layer_effect (effect="outline"|"shadow"|"glow") for sticker borders, cast shadows or outer halos.',
+    '5. Call view_canvas after key stages (use crop and grid=true on large canvases to check pixel coordinates), fix mistakes with erase or undo, then save_canvas (and save_timelapse if requested).',
+    '6. When a reply notes unread preview comments, call get_feedback, fix each spot, and call resolve_feedback.',
+  ].join('\n');
+}
+
+function animatePrompt({ subject, width, height, frames, fps } = {}) {
+  const known = [width && height && `${width}x${height}`, frames && `${frames} frames`, fps && `${fps} fps`, subject && `subject "${subject}"`].filter(Boolean).join(', ');
+  return [
+    `You are animating in drawing-mcp.${known ? ` Given: ${known}.` : ''}`,
+    '1. Call new_animation with width, height, frames and fps (e.g. 360x360, 24 frames at 12 fps for KakaoTalk emoticons; 1080x1920 or 1440x2560 at 24 fps for Reels/Shorts).',
+    '2. Paint frame 1 with separate static layers (backdrop, props) and moving layers (body, arms, particles, text). Use batch and inline brush/color/layer options to keep tool calls low.',
+    '3. For smooth motion or seamless loops without per-frame boilerplate, call tween_frames (e.g. easing="ping_pong" or "sine" with seamless=true, or wrap=true for drifting snow/bubbles). For custom frame-by-frame poses, advance with next_frame(clearLayers=[...]) and transform_layer(fromFrame=1, ...).',
+    '4. Add sticker halos with layer_effect(effect="outline", layer="all", targetLayer="sticker") if making transparent stickers.',
+    '5. Inspect motion continuity with view_canvas(sheet=true) or view_canvas(onionSkin=true).',
+    '6. Export with save_animation (.webp for transparent stickers, .png for looping APNG) or save_video (.mp4, with optional audio path for narration/BGM).',
   ].join('\n');
 }
 
@@ -67,6 +94,9 @@ export function startServer({ input = process.stdin, output = process.stdout, lo
       return request('elicitation/create', { message, requestedSchema });
     },
   });
+  if (!previewOff && Number(process.env.DRAWING_MCP_PREVIEW_PORT) > 0) {
+    board.preview().then((url) => { board.previewUrl = url; }, () => {});
+  }
 
   async function handle(msg) {
     const { id, method, params = {} } = msg;
@@ -76,15 +106,17 @@ export function startServer({ input = process.stdin, output = process.stdout, lo
         const v = SUPPORTED.includes(params.protocolVersion) ? params.protocolVersion : SUPPORTED[0];
         log(`initialize from ${params.clientInfo?.name ?? 'unknown client'} (protocol ${v}, elicitation ${clientCaps.elicitation ? 'yes' : 'no'})`);
         return { protocolVersion: v, capabilities: { tools: {}, prompts: {} }, serverInfo: SERVER_INFO,
-          instructions: 'A paint app with a layered RGBA canvas. Start with new_canvas, choose a brush and color, paint on layers (add_layer, select_layer, set_layer, merge_layers), erase mistakes with erase, and check with view_canvas. new_canvas returns a live preview link for the user; the user can mark spots on it with comments, read them with get_feedback and close them with resolve_feedback.' };
+          instructions: 'A paint app with a layered RGBA canvas and frame-by-frame animation. Start with new_canvas, new_animation or load_image. Save round-trips with batch and inline brush/color/layer args on stroke, draw_shape and fill. Paint gradients with draw_gradient, shade cleanly with blendMode ("multiply", "screen", "overlay", "add"), alphaLock and clipToBelow on layers, draw splines/Bezier curves with smooth or curve on stroke, add sticker borders or shadows with layer_effect, render Korean/ASCII text with draw_text, tween animation frames with tween_frames, and inspect details/motion with view_canvas (crop, grid, onionSkin, sheet).' };
       }
       case 'ping': return {};
       case 'tools/list': return { tools: TOOLS };
       case 'tools/call': return board.call(params.name, params.arguments);
       case 'prompts/list': return { prompts: PROMPTS };
       case 'prompts/get': {
-        if (params.name !== 'draw') throw Object.assign(new Error(`Unknown prompt ${params.name}`), { code: -32602 });
-        return { description: PROMPTS[0].description, messages: [{ role: 'user', content: { type: 'text', text: drawPrompt(params.arguments) } }] };
+        const p = PROMPTS.find((item) => item.name === params.name);
+        if (!p) throw Object.assign(new Error(`Unknown prompt ${params.name}`), { code: -32602 });
+        const body = params.name === 'animate' ? animatePrompt(params.arguments) : drawPrompt(params.arguments);
+        return { description: p.description, messages: [{ role: 'user', content: { type: 'text', text: body } }] };
       }
       default:
         if (id === undefined) return undefined; // unknown notification

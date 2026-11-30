@@ -1,17 +1,22 @@
 // MCP tool definitions and handlers for the drawing board.
-import { writeFileSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import * as canvasMod from './canvas.js';
-import { Canvas, BRUSHES, BRUSH_GROUPS, PALETTE, MAX_SIDE, parseColor, layerPixels } from './canvas.js';
-import { encodeAPNG, encodePNG } from './png.js';
+import { Canvas, BRUSHES, BRUSH_GROUPS, BLEND_MODES, PALETTE, MAX_SIDE, parseColor, layerPixels, over } from './canvas.js';
+import { smoothPolyline, bezierPolyline } from './curves.js';
+import { decodePNG, encodeAPNG, encodePNG } from './png.js';
 import { Recorder, resize } from './recorder.js';
+import { stampTinyText } from './text.js';
 import { writeMP4 } from './video.js';
 import { writeWebP } from './webp.js';
 
 const point = { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '[x, y] in pixels, origin top-left' };
 const points = { type: 'array', items: point };
+const colorSchema = { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 4 }] };
 const layerRef = { type: ['string', 'integer'], description: 'Layer name or index (0 = bottom)' };
 const ERASERS = Object.keys(BRUSHES).filter((k) => BRUSHES[k].erase);
+const SHAPES = ['rectangle', 'rounded_rectangle', 'ellipse', 'arc', 'polygon'];
+const EASINGS = ['linear', 'ease_in', 'ease_out', 'ease_in_out', 'ping_pong', 'sine'];
 const MAX_FRAMES = 120;
 const MAX_FPS = 60;
 const canvasProps = {
@@ -21,11 +26,26 @@ const canvasProps = {
   background: { description: 'Background color (default transparent)', type: 'string' },
 };
 const frameIndex = { type: 'integer', minimum: 1, maximum: MAX_FRAMES };
+const inlinePaintProps = {
+  layer: { ...layerRef, description: 'Optional target layer for this call only (leaves active layer unchanged)' },
+  brush: { type: 'string', enum: Object.keys(BRUSHES), description: 'Optional brush for this call only' },
+  size: { type: 'number', minimum: 1, maximum: 512, description: 'Optional brush diameter in px for this call only' },
+  opacity: { type: 'number', minimum: 0, maximum: 1, description: 'Optional opacity (0-1) for this call only' },
+  hardness: { type: 'number', minimum: 0, maximum: 1, description: 'Optional brush edge hardness (0-1) for this call only' },
+  taper: { type: 'number', minimum: 0, maximum: 1, description: 'Optional stroke end taper (0-1) for this call only' },
+  color: { ...colorSchema, description: 'Optional paint color for this call only (leaves selected color unchanged)' },
+};
 const shapeProps = {
-  x: { type: 'number', description: 'rectangle: left' }, y: { type: 'number', description: 'rectangle: top' },
+  x: { type: 'number', description: 'rectangle/rounded_rectangle: left' }, y: { type: 'number', description: 'rectangle/rounded_rectangle: top' },
   width: { type: 'number' }, height: { type: 'number' },
-  cx: { type: 'number', description: 'ellipse: center x' }, cy: { type: 'number', description: 'ellipse: center y' },
+  radius: { type: 'number', minimum: 0, description: 'rounded_rectangle: corner radius in px' },
+  cx: { type: 'number', description: 'ellipse/arc: center x' }, cy: { type: 'number', description: 'ellipse/arc: center y' },
   rx: { type: 'number' }, ry: { type: 'number' },
+  startAngle: { type: 'number', description: 'arc: start angle in degrees (0 = right, 90 = down)' },
+  endAngle: { type: 'number', description: 'arc: end angle in degrees' },
+  close: { type: ['string', 'boolean'], description: 'arc: "pie", "chord", or false (open curve)' },
+  angle: { type: 'number', description: 'Shape rotation in degrees around its center' },
+  smooth: { type: ['boolean', 'number'], description: 'polygon: smooth closed spline through vertices' },
 };
 /** "Lines: pencil (...) pen (...). Paint: ..." for the select_brush description. */
 const brushMenu = () => Object.entries(BRUSH_GROUPS).map(([g, title]) =>
@@ -101,7 +121,7 @@ export const TOOLS = [
   },
   {
     name: 'save_video',
-    description: 'Save the animation as an H.264 MP4 at the set fps, ready for Reels, Shorts and TikTok (a 1080x1920 or 1440x2560 animation is a vertical phone video). Transparent pixels are flattened onto background. Needs ffmpeg installed.',
+    description: 'Save the animation as an H.264 MP4 at the set fps, ready for Reels, Shorts and TikTok (a 1080x1920 or 1440x2560 animation is a vertical phone video). Transparent pixels are flattened onto background. Optional audio muxes an audio file (AAC) into the MP4. Needs ffmpeg installed.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -109,8 +129,28 @@ export const TOOLS = [
         background: { type: 'string', description: 'Color under transparent pixels (default: the canvas background, else white)' },
         loops: { type: 'integer', minimum: 1, maximum: 20, default: 1, description: 'Play the frames this many times in a row' },
         scale: { type: 'integer', minimum: 1, maximum: 8, default: 1, description: 'Enlarge every frame by this whole number' },
+        audio: { type: 'string', description: 'Optional audio file path (.wav, .mp3, .m4a, .aac) to mux into the MP4' },
+        audioVolume: { type: 'number', minimum: 0, maximum: 4, default: 1, description: 'Audio volume multiplier (1 = original)' },
+        trimAudio: { type: 'boolean', default: true, description: 'Trim audio to match video duration (-shortest)' },
       },
       required: ['path'],
+    },
+  },
+  {
+    name: 'batch',
+    description: 'Run several drawing, layer or animation steps in order in a single tool call to avoid round-trips. Each item in steps is { "tool": "<tool_name>", ...arguments }. Stops at the first error and refreshes the live preview once at the end.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        steps: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 250,
+          description: 'Ordered list of tool calls, each { tool, ...args }',
+          items: { type: 'object', properties: { tool: { type: 'string' } }, required: ['tool'], additionalProperties: true },
+        },
+      },
+      required: ['steps'],
     },
   },
   {
@@ -120,7 +160,7 @@ export const TOOLS = [
   },
   {
     name: 'select_brush',
-    description: `Pick a brush from the paint app.\n${brushMenu()}\nOptional size (diameter px), opacity (0-1), hardness (0-1), angle and taper override its defaults. To erase without switching brushes, use the erase tool.`,
+    description: `Pick a brush from the paint app.\n${brushMenu()}\nOptional size (diameter px), opacity (0-1), hardness (0-1), angle and taper override its defaults. You can also pass brush/size/color/layer inline directly to stroke or draw_shape.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -139,42 +179,126 @@ export const TOOLS = [
     description: `Pick the paint color: a palette name (${Object.keys(PALETTE).join(', ')}), #rrggbb, #rrggbbaa, rgba(r,g,b,a) with a in 0-1, or [r,g,b,a] with a in 0-255.`,
     inputSchema: {
       type: 'object',
-      properties: { color: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 4 }] } },
+      properties: { color: colorSchema },
       required: ['color'],
     },
   },
   {
     name: 'stroke',
-    description: 'Drag the selected brush through the points with the selected color. One point makes a dot; many points make a line or curve. Pass several strokes at once to save calls.',
+    description: 'Drag a brush through points. One point makes a dot; many points make a path. Pass smooth=true for a smooth Catmull-Rom spline through the points, or curve="quadratic"|"cubic" for Bezier control points. Optional inline brush, size, opacity, hardness, angle, taper, color and layer apply to this call without changing your selected state.',
     inputSchema: {
       type: 'object',
       properties: {
         points: { ...points, description: 'Points of one stroke' },
         strokes: { type: 'array', items: points, description: 'Several strokes drawn in order' },
+        smooth: { type: ['boolean', 'number'], description: 'Smooth spline through points (true or tension 0-1)' },
+        curve: { type: 'string', enum: ['catmull', 'quadratic', 'cubic'], description: 'Curve interpolation mode (quadratic: [p0,cp,p1,...], cubic: [p0,cp1,cp2,p1,...])' },
+        ...inlinePaintProps,
+        angle: { type: 'number', description: 'Optional nib angle in degrees for flat brushes' },
       },
     },
   },
   {
     name: 'draw_shape',
-    description: 'Draw a rectangle, ellipse or polygon with the selected color. fill=true paints the inside; outline=true traces the edge with the selected brush. With an eraser brush selected it erases the shape instead.',
+    description: 'Draw a rectangle, rounded_rectangle, ellipse, arc or polygon. Supports rotation (angle in degrees), smooth closed splines (shape="polygon", smooth=true), and inline brush/size/color/layer overrides. fill=true paints the inside; outline=true traces the edge.',
     inputSchema: {
       type: 'object',
       properties: {
-        shape: { type: 'string', enum: ['rectangle', 'ellipse', 'polygon'] },
+        shape: { type: 'string', enum: SHAPES },
         ...shapeProps,
         points: { ...points, description: 'polygon vertices' },
         fill: { type: 'boolean', default: true },
         outline: { type: 'boolean', default: false },
+        ...inlinePaintProps,
       },
       required: ['shape'],
     },
   },
   {
-    name: 'fill',
-    description: 'Paint bucket: fill the connected area around (x, y) that has the same color (within tolerance 0-255) with the selected color. With the eraser selected it clears the area instead.',
+    name: 'draw_gradient',
+    description: 'Paint a smooth linear or radial gradient across the canvas or clipped inside a shape (rectangle, rounded_rectangle, ellipse, arc, polygon). Pass from + to for a 2-color gradient, or stops=[{ offset: 0..1, color }, ...] for multi-stop skies, lighting and shading.',
     inputSchema: {
       type: 'object',
-      properties: { x: { type: 'number' }, y: { type: 'number' }, tolerance: { type: 'number', minimum: 0, maximum: 255, default: 0 } },
+      properties: {
+        type: { type: 'string', enum: ['linear', 'radial'], default: 'linear' },
+        from: { ...colorSchema, description: 'Start color (offset 0) when stops is omitted' },
+        to: { ...colorSchema, description: 'End color (offset 1) when stops is omitted' },
+        stops: {
+          type: 'array',
+          minItems: 2,
+          description: 'Color stops [{ offset: 0..1, color }, ...]',
+          items: { type: 'object', properties: { offset: { type: 'number', minimum: 0, maximum: 1 }, color: colorSchema }, required: ['offset', 'color'] },
+        },
+        x0: { type: 'number', description: 'linear: start x' },
+        y0: { type: 'number', description: 'linear: start y' },
+        x1: { type: 'number', description: 'linear: end x' },
+        y1: { type: 'number', description: 'linear: end y' },
+        r: { type: 'number', description: 'radial: outer radius in px' },
+        r0: { type: 'number', minimum: 0, description: 'radial: inner radius in px (default 0)' },
+        opacity: { type: 'number', minimum: 0, maximum: 1, default: 1 },
+        layer: layerRef,
+        shape: { type: 'string', enum: SHAPES, description: 'Optional shape to clip the gradient inside' },
+        ...shapeProps,
+        points: { ...points, description: 'polygon vertices when shape="polygon"' },
+      },
+    },
+  },
+  {
+    name: 'draw_text',
+    description: 'Render crisp text (ASCII, symbols and all Korean Hangul syllables) onto a layer, with font style ("sans", "round", "bold", "pixel"), size, alignment, optional word-wrap (maxWidth), rotation (angle), and optional sticker outline (outlineColor, outlineWidth).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'Text to render (supports \\n for multiple lines)' },
+        x: { type: 'number', default: 0, description: 'Anchor x in px (left, center or right according to align)' },
+        y: { type: 'number', default: 0, description: 'Top y in px' },
+        size: { type: 'number', minimum: 5, maximum: 512, default: 24, description: 'Font height in px' },
+        font: { type: 'string', enum: ['sans', 'round', 'bold', 'pixel'], default: 'sans' },
+        align: { type: 'string', enum: ['left', 'center', 'right'], default: 'left' },
+        maxWidth: { type: 'number', minimum: 0, description: 'Optional max line width in px for automatic wrapping' },
+        lineHeight: { type: 'number', minimum: 0.8, maximum: 3, default: 1.28 },
+        letterSpacing: { type: 'number', description: 'Extra spacing between characters in px' },
+        angle: { type: 'number', default: 0, description: 'Rotation in degrees around (x, y)' },
+        color: colorSchema,
+        outlineColor: { ...colorSchema, description: 'Optional outline/halo color around glyphs (e.g. "white" for emoticons)' },
+        outlineWidth: { type: 'number', minimum: 0, maximum: 64, description: 'Outline thickness in px' },
+        opacity: { type: 'number', minimum: 0, maximum: 1, default: 1 },
+        layer: layerRef,
+      },
+      required: ['text'],
+    },
+  },
+  {
+    name: 'load_image',
+    description: 'Load an external PNG file onto a layer (with optional x, y, width, height scaling) or pass asCanvas=true to start a new canvas from the image.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Path to a PNG file' },
+        asCanvas: { type: 'boolean', default: false, description: 'Create a new canvas sized to this image (auto-enabled when no canvas exists yet)' },
+        layer: { type: 'string', description: 'Layer name to place the image on (creates a new layer unless it already exists)' },
+        x: { type: 'number', default: 0 },
+        y: { type: 'number', default: 0 },
+        width: { type: 'number', minimum: 1, maximum: MAX_SIDE },
+        height: { type: 'number', minimum: 1, maximum: MAX_SIDE },
+        opacity: { type: 'number', minimum: 0, maximum: 1, default: 1 },
+        filter: { type: 'string', enum: ['bilinear', 'nearest'], default: 'bilinear' },
+      },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'fill',
+    description: 'Paint bucket: fill the connected area around (x, y) that has the same color (within tolerance 0-255). Supports optional inline color, opacity and layer.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        x: { type: 'number' }, y: { type: 'number' },
+        tolerance: { type: 'number', minimum: 0, maximum: 255, default: 0 },
+        color: colorSchema,
+        opacity: { type: 'number', minimum: 0, maximum: 1 },
+        layer: layerRef,
+      },
       required: ['x', 'y'],
     },
   },
@@ -186,7 +310,7 @@ export const TOOLS = [
       properties: {
         points: { ...points, description: 'Path to erase along' },
         strokes: { type: 'array', items: points, description: 'Several paths' },
-        shape: { type: 'string', enum: ['rectangle', 'ellipse', 'polygon'], description: 'Erase everything inside this shape' },
+        shape: { type: 'string', enum: SHAPES, description: 'Erase everything inside this shape' },
         ...shapeProps,
         polygon: { ...points, description: 'polygon vertices (shape=polygon)' },
         all: { type: 'boolean', default: false, description: 'Erase the whole layer' },
@@ -199,24 +323,62 @@ export const TOOLS = [
     },
   },
   {
+    name: 'layer_effect',
+    description: 'Add a clean Euclidean sticker outline ("outline"), drop shadow ("shadow") or outer halo ("glow") behind a layer (or behind all visible layers with layer="all", optionally writing onto targetLayer). Ideal for KakaoTalk sticker white borders, neon glows and cast shadows.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        effect: { type: 'string', enum: ['outline', 'shadow', 'glow'], default: 'outline' },
+        layer: { type: ['string', 'integer'], description: 'Source layer name/index, or "all" for all visible layers (default: active layer)' },
+        targetLayer: { ...layerRef, description: 'Optional destination layer to paint the effect onto (e.g. a bottom "sticker" layer)' },
+        size: { type: 'number', minimum: 0, maximum: 256, default: 6, description: 'Outline thickness or spread radius in px' },
+        blur: { type: 'number', minimum: 0, maximum: 128, description: 'Blur radius in px (default 0 for outline, 4+ for shadow/glow)' },
+        dx: { type: 'number', default: 0, description: 'Horizontal offset in px (for drop shadows)' },
+        dy: { type: 'number', description: 'Vertical offset in px (default 4 for shadow, else 0)' },
+        color: { ...colorSchema, description: 'Effect color (default "white" for outline/glow, semi-transparent black for shadow)' },
+        opacity: { type: 'number', minimum: 0, maximum: 1, default: 1 },
+      },
+    },
+  },
+  {
     name: 'get_pixel',
     description: 'Read the RGBA value of one pixel of the picture as shown (all visible layers), or of one layer.',
     inputSchema: { type: 'object', properties: { x: { type: 'integer' }, y: { type: 'integer' }, layer: layerRef }, required: ['x', 'y'] },
   },
   {
     name: 'add_layer',
-    description: 'Add an empty transparent layer above the active one and make it active. Paint details on their own layer so mistakes can be erased, hidden or deleted without touching the background.',
-    inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'Unique name, e.g. "sketch" or "details"' }, opacity: { type: 'number', minimum: 0, maximum: 1, default: 1 } } },
+    description: 'Add an empty transparent layer above the active one and make it active. Supports blendMode ("normal", "multiply", "screen", "overlay", "add"), alphaLock (paint stays inside existing pixels) and clipToBelow (clip mask to the layer below).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Unique name, e.g. "sketch" or "shading"' },
+        opacity: { type: 'number', minimum: 0, maximum: 1, default: 1 },
+        blendMode: { type: 'string', enum: BLEND_MODES, default: 'normal' },
+        alphaLock: { type: 'boolean', default: false, description: 'Lock pixel alpha so shading never bleeds outside painted shapes' },
+        clipToBelow: { type: 'boolean', default: false, description: 'Clip this layer to the alpha of the base layer below it' },
+      },
+    },
   },
   {
     name: 'select_layer',
-    description: 'Make a layer active. stroke, draw_shape, fill and the eraser only change the active layer.',
+    description: 'Make a layer active. stroke, draw_shape, fill and the eraser change the active layer unless an inline layer is passed.',
     inputSchema: { type: 'object', properties: { layer: layerRef }, required: ['layer'] },
   },
   {
     name: 'set_layer',
-    description: 'Hide or show a layer, change its opacity, or rename it. Default: the active layer.',
-    inputSchema: { type: 'object', properties: { layer: layerRef, visible: { type: 'boolean' }, opacity: { type: 'number', minimum: 0, maximum: 1 }, name: { type: 'string' } } },
+    description: 'Hide or show a layer, change its opacity, rename it, or set blendMode, alphaLock or clipToBelow. Default: the active layer.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        layer: layerRef,
+        visible: { type: 'boolean' },
+        opacity: { type: 'number', minimum: 0, maximum: 1 },
+        name: { type: 'string' },
+        blendMode: { type: 'string', enum: BLEND_MODES },
+        alphaLock: { type: 'boolean' },
+        clipToBelow: { type: 'boolean' },
+      },
+    },
   },
   {
     name: 'merge_layers',
@@ -300,14 +462,57 @@ export const TOOLS = [
     },
   },
   {
+    name: 'tween_frames',
+    description: 'Interpolate a layer across an animation frame range (startFrame..endFrame) in a single call, carrying untouched frames from baseFrame (default: startFrame) and applying eased dx, dy, scaleX, scaleY, rotate, opacity or wrap transforms relative to sourceFrame (default: startFrame). Use easing="ping_pong" or "sine" with seamless=true for effortless seamless loops.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        layer: layerRef,
+        startFrame: { ...frameIndex, default: 1 },
+        endFrame: { ...frameIndex, description: 'Last frame of the tween (default: last animation frame)' },
+        baseFrame: { ...frameIndex, description: 'Frame copied into uninitialized frames in the range (default: startFrame)' },
+        sourceFrame: { ...frameIndex, description: 'Frame whose layer pose is transformed (default: startFrame)' },
+        from: {
+          type: 'object',
+          properties: { dx: { type: 'number' }, dy: { type: 'number' }, scaleX: { type: 'number' }, scaleY: { type: 'number' }, rotate: { type: 'number' }, opacity: { type: 'number', minimum: 0, maximum: 1 } },
+        },
+        to: {
+          type: 'object',
+          properties: { dx: { type: 'number' }, dy: { type: 'number' }, scaleX: { type: 'number' }, scaleY: { type: 'number' }, rotate: { type: 'number' }, opacity: { type: 'number', minimum: 0, maximum: 1 } },
+        },
+        anchor: { ...point, description: '[x, y] pivot for scale/rotate' },
+        wrap: { type: 'boolean', default: false, description: 'Wrap pixels across canvas edges (e.g. rising snow/bubbles over a loop)' },
+        easing: { type: 'string', enum: EASINGS, default: 'linear' },
+        seamless: { type: 'boolean', default: false, description: 'Step by 1/N instead of 1/(N-1) so endFrame flows back into startFrame without repeating it' },
+      },
+      required: ['layer', 'to'],
+    },
+  },
+  {
     name: 'undo',
     description: 'Undo the last drawing or layer action (up to 10 steps).',
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'view_canvas',
-    description: 'Look at the canvas (all visible layers) as a PNG image, or at one layer alone. scale (1-16) enlarges small canvases with crisp pixels; default picks one that makes it at least 256px.',
-    inputSchema: { type: 'object', properties: { scale: { type: 'integer', minimum: 1, maximum: 16 }, layer: layerRef } },
+    description: 'Look at the canvas (all visible layers) as a PNG image, or at one layer alone. Supports crop ({x,y,width,height} zoom into high-res details), grid (true or step px for coordinate rulers), frame (inspect any animation frame), onionSkin (overlay previous/next animation frames in rose/cyan), and sheet (grid of all animation frames).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        scale: { type: 'integer', minimum: 1, maximum: 16 },
+        layer: layerRef,
+        frame: { ...frameIndex, description: 'Animation frame to inspect without switching the active frame' },
+        crop: {
+          type: 'object',
+          description: 'Sub-region in canvas pixels to zoom into',
+          properties: { x: { type: 'integer', minimum: 0 }, y: { type: 'integer', minimum: 0 }, width: { type: 'integer', minimum: 1 }, height: { type: 'integer', minimum: 1 } },
+          required: ['x', 'y', 'width', 'height'],
+        },
+        grid: { type: ['boolean', 'integer'], description: 'Overlay coordinate grid lines and pixel numbers (true = auto step, or integer px step)' },
+        onionSkin: { type: ['boolean', 'integer'], description: 'In animation mode, ghost 1-3 previous (rose) and next (cyan) frames underneath' },
+        sheet: { type: 'boolean', default: false, description: 'In animation mode, view all frames side by side on a numbered contact sheet' },
+      },
+    },
   },
   {
     name: 'save_canvas',
@@ -347,9 +552,16 @@ const MAX_ROUNDS = 10;
 const MARKS = [[255, 59, 48], [0, 122, 255], [255, 149, 0], [175, 82, 222], [52, 199, 89]];
 
 /** Tools that change the picture: the live preview refreshes after each. */
-const MUTATING = new Set(['new_canvas', 'new_animation', 'select_frame', 'next_frame', 'copy_layer', 'transform_layer', 'stroke', 'draw_shape', 'fill', 'erase', 'undo', 'add_layer', 'select_layer', 'set_layer', 'merge_layers', 'delete_layer', 'select_brush', 'select_color']);
-/** Tools that can change how the picture looks: the recorder captures a frame after each (stroke records per stroke itself). */
-const DRAWS = new Set(['new_canvas', 'new_animation', 'select_frame', 'next_frame', 'copy_layer', 'transform_layer', 'draw_shape', 'fill', 'undo', 'set_layer', 'merge_layers', 'delete_layer']);
+const MUTATING = new Set([
+  'new_canvas', 'new_animation', 'select_frame', 'next_frame', 'copy_layer', 'transform_layer', 'tween_frames',
+  'batch', 'stroke', 'draw_shape', 'draw_gradient', 'draw_text', 'load_image', 'layer_effect',
+  'fill', 'erase', 'undo', 'add_layer', 'select_layer', 'set_layer', 'merge_layers', 'delete_layer', 'select_brush', 'select_color',
+]);
+/** Tools that can change how the picture looks: the recorder captures a frame after each (stroke and batch record per step). */
+const DRAWS = new Set([
+  'new_canvas', 'new_animation', 'select_frame', 'next_frame', 'copy_layer', 'transform_layer', 'tween_frames',
+  'draw_shape', 'draw_gradient', 'draw_text', 'load_image', 'layer_effect', 'fill', 'undo', 'set_layer', 'merge_layers', 'delete_layer',
+]);
 
 const text = (t) => ({ content: [{ type: 'text', text: t }] });
 const fail = (t) => ({ content: [{ type: 'text', text: t }], isError: true });
@@ -577,7 +789,24 @@ export class DrawingBoard {
 
   layersText() {
     const c = this.requireCanvas();
-    return c.layerInfo().map((l) => `${l.active ? '▶' : ' '} ${l.index}: ${l.name}${l.visible ? '' : ' (hidden)'}${l.opacity < 1 ? ` ${Math.round(l.opacity * 100)}%` : ''}${l.ops ? ` (${l.ops} op${l.ops === 1 ? '' : 's'})` : ''}`).reverse().join('\n');
+    return c.layerInfo().map((l) => {
+      const flags = [l.blendMode, l.alphaLock && 'alpha-lock', l.clipToBelow && 'clipped'].filter(Boolean);
+      return `${l.active ? '▶' : ' '} ${l.index}: ${l.name}${l.visible ? '' : ' (hidden)'}${l.opacity < 1 ? ` ${Math.round(l.opacity * 100)}%` : ''}${flags.length ? ` [${flags.join(', ')}]` : ''}${l.ops ? ` (${l.ops} op${l.ops === 1 ? '' : 's'})` : ''}`;
+    }).reverse().join('\n');
+  }
+
+  /** Resolve temporary brush and color for a single call without mutating the selected brush/color. */
+  resolveStyle(a, allowBrushAngle = true) {
+    const angle = allowBrushAngle ? a.angle : undefined;
+    const brushName = a.brush ?? this.brushName;
+    const brush = a.brush != null
+      ? makeBrush(a.brush, { size: a.size, opacity: a.opacity, hardness: a.hardness, angle, taper: a.taper })
+      : (a.size != null || a.opacity != null || a.hardness != null || angle != null || a.taper != null)
+        ? { ...this.brush, ...(a.size != null && { size: +a.size }), ...(a.opacity != null && { opacity: +a.opacity }),
+          ...(a.hardness != null && { hardness: +a.hardness }), ...(angle != null && { angle: +angle }), ...(a.taper != null && { taper: +a.taper }) }
+        : this.brush;
+    const color = a.color != null ? parseColor(a.color) : this.color;
+    return { brushName, brush, color };
   }
 
   async dispatch(name, a) {
@@ -589,47 +818,45 @@ export class DrawingBoard {
       case 'save_frames': return this.saveFrames(a.directory);
       case 'save_animation': return this.saveAnimation(a);
       case 'save_video': return this.saveVideo(a);
+      case 'batch': return this.runBatch(a);
       case 'get_palette':
         return text(JSON.stringify({
           brushes: Object.fromEntries(Object.entries(BRUSHES).map(([k, b]) => [k, { group: b.group, size: b.size, opacity: b.opacity, hardness: b.hardness, ...(b.tip && { tip: b.tip }), description: b.description }])),
           colors: PALETTE,
+          blendModes: BLEND_MODES,
           current: { canvas: this.canvas && { width: this.canvas.width, height: this.canvas.height }, subject: this.subject, brush: this.brushName, ...this.brush, color: this.color,
             layers: this.canvas?.layerInfo() ?? [], preview: this.previewUrl, ...(this.animation && { animation: this.animationInfo() }) },
         }, null, 1));
       case 'select_brush': this.selectBrush(a); return text(`Selected ${this.status()}`);
       case 'select_color': this.color = parseColor(a.color); return text(`Selected color rgba(${this.color.join(', ')})`);
-      case 'stroke': {
-        const c = this.requireCanvas();
-        const list = a.strokes || (a.points ? [a.points] : null);
-        if (!list || !list.length) throw new Error('Pass points (one stroke) or strokes (several)');
-        const clean = list.map((s) => s.map((p) => {
-          const [x, y] = Array.isArray(p) ? p : [p?.x, p?.y];
-          if (!Number.isFinite(+x) || !Number.isFinite(+y)) throw new Error(`Invalid point ${JSON.stringify(p)}`);
-          return [+x, +y];
-        }));
-        c.snapshot();
-        const seeds = clean.map(() => ++c.strokeCount);
-        clean.forEach((s, k) => { c.stroke(s, this.brush, this.color, seeds[k]); this.recorder.frame(c); });
-        pushLayerOp(c, { type: 'stroke', brushName: this.brushName, brush: { ...this.brush }, color: [...this.color], strokes: clean, seeds });
-        return text(`Drew ${clean.length} stroke(s) with ${this.brushName}.`);
-      }
+      case 'stroke': return this.strokeTool(a);
       case 'draw_shape': return this.drawShape(a);
+      case 'draw_gradient': return this.drawGradientTool(a);
+      case 'draw_text': return this.drawTextTool(a);
+      case 'load_image': return this.loadImageTool(a);
+      case 'layer_effect': return this.layerEffectTool(a);
       case 'fill': {
         const c = this.requireCanvas();
-        const erase = !!this.brush.erase;
-        c.snapshot();
-        const n = c.floodFill(a.x, a.y, erase ? c.eraseColor() : this.color, a.tolerance ?? 0);
-        pushLayerOp(c, { type: 'fill', x: Math.floor(a.x), y: Math.floor(a.y), tolerance: a.tolerance ?? 0, color: [...this.color], erase });
+        const color = a.color != null ? parseColor(a.color) : this.color;
+        const opacity = a.opacity != null ? +a.opacity : 1;
+        const erase = a.color == null && !!this.brush.erase;
+        const li = a.layer == null ? c.active : c.layerIndex(a.layer);
+        let n = 0;
+        const run = () => {
+          n = c.floodFill(a.x, a.y, erase ? c.eraseColor() : color, a.tolerance ?? 0, opacity);
+          pushLayerOp(c, { type: 'fill', x: Math.floor(a.x), y: Math.floor(a.y), tolerance: a.tolerance ?? 0, color: [...color], erase }, li);
+        };
+        if (a.layer == null) { c.snapshot(); run(); } else c.onLayer(li, run);
         return text(`Filled ${n} pixel(s).`);
       }
       case 'erase': return this.erase(a);
       case 'get_pixel': {
         const c = this.requireCanvas();
-        return text(JSON.stringify(c.getPixel(a.x, a.y, a.layer == null ? c.composite() : c.layers[c.layerIndex(a.layer)].data)));
+        return text(JSON.stringify(c.getPixel(a.x, a.y, a.layer == null ? c.composite() : layerPixels(c.layers[c.layerIndex(a.layer)]))));
       }
       case 'add_layer': {
         const c = this.requireCanvas();
-        c.addLayer(a.name, a.opacity ?? 1);
+        c.addLayer(a.name, a.opacity ?? 1, { blendMode: a.blendMode, alphaLock: a.alphaLock, clipToBelow: a.clipToBelow });
         return text(`Added layer "${c.layers[c.active].name}" and made it active. Layers (top first):\n${this.layersText()}`);
       }
       case 'select_layer': {
@@ -639,7 +866,9 @@ export class DrawingBoard {
       }
       case 'set_layer': {
         const c = this.requireCanvas();
-        if (a.visible == null && a.opacity == null && a.name == null) throw new Error('Pass visible, opacity or name');
+        if (a.visible == null && a.opacity == null && a.name == null && a.blendMode == null && a.alphaLock == null && a.clipToBelow == null) {
+          throw new Error('Pass visible, opacity, name, blendMode, alphaLock or clipToBelow');
+        }
         const i = c.setLayer(a.layer, a);
         return text(`Updated layer "${c.layers[i].name}". Layers (top first):\n${this.layersText()}`);
       }
@@ -659,14 +888,9 @@ export class DrawingBoard {
       case 'get_layer': return this.getLayer(a);
       case 'copy_layer': return this.copyLayer(a);
       case 'transform_layer': return this.transformLayerTool(a);
+      case 'tween_frames': return this.tweenFramesTool(a);
       case 'undo': return text(this.requireCanvas().undo() ? 'Undid the last action.' : 'Nothing to undo.');
-      case 'view_canvas': {
-        const c = this.requireCanvas();
-        const scale = a.scale ?? Math.max(1, Math.min(16, Math.ceil(256 / Math.max(c.width, c.height))));
-        const only = a.layer == null ? null : c.layers[c.layerIndex(a.layer)];
-        const png = encodePNG(c.width * scale, c.height * scale, c.scaled(scale, only ? only.data : c.composite()));
-        return { content: [{ type: 'image', data: png.toString('base64'), mimeType: 'image/png' }, { type: 'text', text: `${this.status()}${only ? ` · showing only layer "${only.name}"` : ''} · shown at ${scale}x` }] };
-      }
+      case 'view_canvas': return this.viewCanvasTool(a);
       case 'save_canvas': {
         const c = this.requireCanvas();
         if (!a.path) throw new Error('path is required');
@@ -904,9 +1128,380 @@ export class DrawingBoard {
     if (Math.max(blank.width, blank.height) * scale > 8192) throw new Error(`Video would be ${blank.width * scale}x${blank.height * scale}; keep the longest side at 8192 or less`);
     const background = a.background != null ? parseColor(a.background) : blank.layers[0].paper ?? [255, 255, 255, 255];
     mkdirSync(dirname(out), { recursive: true });
-    const v = await writeMP4(out, { width: blank.width, height: blank.height, fps, loops, scale, background, log: this.log,
-      frames: frames.map((f) => () => (f ?? blank).composite()) });
-    return text(`Saved a ${v.width}x${v.height} H.264 MP4 with ${v.frames} frames at ${fps} fps (${+v.seconds.toFixed(2)} s, ${(v.bytes / 1048576).toFixed(1)} MB) to ${out}`);
+    const v = await writeMP4(out, {
+      width: blank.width, height: blank.height, fps, loops, scale, background,
+      audio: a.audio, audioVolume: a.audioVolume, trimAudio: a.trimAudio, log: this.log,
+      frames: frames.map((f) => () => (f ?? blank).composite()),
+    });
+    return text(`Saved a ${v.width}x${v.height} H.264 MP4${a.audio ? ' with audio' : ''} with ${v.frames} frames at ${fps} fps (${+v.seconds.toFixed(2)} s, ${(v.bytes / 1048576).toFixed(1)} MB) to ${out}`);
+  }
+
+  async runBatch(a) {
+    const steps = a?.steps;
+    if (!Array.isArray(steps) || !steps.length) throw new Error('Pass steps: non-empty array of { tool, ...args }');
+    if (steps.length > 250) throw new Error('At most 250 steps per batch');
+    const images = [], summaries = [];
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i];
+      if (!step || typeof step.tool !== 'string') throw new Error(`Step ${i + 1} is missing "tool"`);
+      const { tool, ...rest } = step;
+      if (tool === 'batch') throw new Error(`Step ${i + 1}: nested batch is not allowed`);
+      let r;
+      try {
+        r = await this.dispatch(tool, rest);
+      } catch (err) {
+        return fail(`Batch stopped at step ${i + 1}/${steps.length} (${tool}): ${err.message}`);
+      }
+      if (r.isError) return fail(`Batch stopped at step ${i + 1}/${steps.length} (${tool}): ${r.content?.[0]?.text || 'failed'}`);
+      if (DRAWS.has(tool) && this.canvas) this.recorder.frame(this.canvas);
+      for (const item of r.content || []) {
+        if (item.type === 'image') images.push(item);
+        else if (item.type === 'text') summaries.push(`[${i + 1}] ${tool}: ${item.text.split('\n')[0]}`);
+      }
+    }
+    const body = `Completed ${steps.length} batch step(s). ${this.status()}\n${summaries.slice(-12).join('\n')}`;
+    return { content: [...images, { type: 'text', text: body }] };
+  }
+
+  strokeTool(a) {
+    const c = this.requireCanvas();
+    const list = a.strokes || (a.points ? [a.points] : null);
+    if (!list || !list.length) throw new Error('Pass points (one stroke) or strokes (several)');
+    const raw = list.map((s) => s.map((p) => {
+      const [x, y] = Array.isArray(p) ? p : [p?.x, p?.y];
+      if (!Number.isFinite(+x) || !Number.isFinite(+y)) throw new Error(`Invalid point ${JSON.stringify(p)}`);
+      return [+x, +y];
+    }));
+    const clean = raw.map((pts) => {
+      if (a.curve === 'quadratic' || a.curve === 'cubic') return bezierPolyline(pts, a.curve);
+      if (a.smooth || a.curve === 'catmull') return smoothPolyline(pts, false, typeof a.smooth === 'number' ? a.smooth : 0.5);
+      return pts;
+    });
+    const { brushName, brush, color } = this.resolveStyle(a, true);
+    const li = a.layer == null ? c.active : c.layerIndex(a.layer);
+    const run = () => {
+      const seeds = clean.map(() => ++c.strokeCount);
+      clean.forEach((s, k) => { c.stroke(s, brush, color, seeds[k]); this.recorder.frame(c); });
+      pushLayerOp(c, { type: 'stroke', brushName, brush: { ...brush }, color: [...color], strokes: clean, seeds }, li);
+    };
+    if (a.layer == null) { c.snapshot(); run(); } else c.onLayer(li, run);
+    return text(`Drew ${clean.length} stroke(s) with ${brushName}.`);
+  }
+
+  drawShape(a) {
+    const c = this.requireCanvas();
+    const { brushName, brush, color } = this.resolveStyle(a, false);
+    const fill = a.fill ?? (a.shape === 'arc' && a.outline ? false : true);
+    const outline = a.outline ?? false;
+    const erase = a.color == null && !!brush.erase;
+    const g = shapeGeometry(a.shape, { ...a, fill }, a.points);
+    const li = a.layer == null ? c.active : c.layerIndex(a.layer);
+    const run = () => {
+      if (fill) fillShape(c, g, color, brush.opacity, erase);
+      const seed = outline ? ++c.strokeCount : undefined;
+      if (outline) c.stroke(g.outline, brush, color, seed);
+      const args = shapeOpArgs(a.shape, a, g);
+      pushLayerOp(c, { type: 'shape', shape: a.shape, args, fill, outline, brushName, brush: { ...brush }, color: [...color], erase, ...(seed != null && { seed }) }, li);
+    };
+    if (a.layer == null) { c.snapshot(); run(); } else c.onLayer(li, run);
+    return text(`${erase ? 'Erased' : 'Drew'} ${a.shape}.`);
+  }
+
+  drawGradientTool(a = {}) {
+    const c = this.requireCanvas();
+    const type = a.type ?? 'linear';
+    if (type !== 'linear' && type !== 'radial') throw new Error('type must be "linear" or "radial"');
+    let stops = a.stops;
+    if (!stops?.length) {
+      if (a.from == null || a.to == null) throw new Error('Pass stops=[{ offset, color }, ...] or both from and to colors');
+      stops = [{ offset: 0, color: parseColor(a.from) }, { offset: 1, color: parseColor(a.to) }];
+    } else {
+      stops = stops.map((s) => ({ offset: +s.offset, color: parseColor(s.color) }));
+    }
+    let shapeArgs = undefined, bbox = { x0: 0, y0: 0, x1: c.width, y1: c.height, cx: c.width / 2, cy: c.height / 2 };
+    if (a.shape) {
+      const g = shapeGeometry(a.shape, a, a.points);
+      shapeArgs = shapeOpArgs(a.shape, a, g);
+      const xs = g.outline.map((p) => p[0]), ys = g.outline.map((p) => p[1]);
+      const sx0 = Math.min(...xs), sx1 = Math.max(...xs), sy0 = Math.min(...ys), sy1 = Math.max(...ys);
+      bbox = { x0: sx0, y0: sy0, x1: sx1, y1: sy1, cx: a.cx != null ? +a.cx : (sx0 + sx1) / 2, cy: a.cy != null ? +a.cy : (sy0 + sy1) / 2 };
+    }
+    const x0 = a.x0 != null ? +a.x0 : bbox.x0, y0 = a.y0 != null ? +a.y0 : bbox.y0;
+    const x1 = a.x1 != null ? +a.x1 : (a.x0 != null ? +a.x0 : bbox.x0), y1 = a.y1 != null ? +a.y1 : bbox.y1;
+    const cx = a.cx != null ? +a.cx : bbox.cx, cy = a.cy != null ? +a.cy : bbox.cy;
+    const r = a.r != null ? +a.r : (a.shape ? Math.max(1, Math.hypot(bbox.x1 - bbox.x0, bbox.y1 - bbox.y0) / 2) : Math.hypot(c.width, c.height) / 2);
+    const r0 = a.r0 != null ? +a.r0 : 0;
+    const opacity = a.opacity != null ? +a.opacity : 1;
+    const op = { type: 'gradient', gradientType: type, x0, y0, x1, y1, cx, cy, r, r0, stops, opacity, ...(a.shape && { shape: a.shape, shapeArgs }) };
+    const li = a.layer == null ? c.active : c.layerIndex(a.layer);
+    const run = () => { c.drawGradient(op); pushLayerOp(c, op, li); };
+    if (a.layer == null) { c.snapshot(); run(); } else c.onLayer(li, run);
+    return text(`Painted ${type} gradient (${stops.length} stops)${a.shape ? ` inside ${a.shape}` : ''} on layer "${c.layers[li].name}".`);
+  }
+
+  drawTextTool(a = {}) {
+    const c = this.requireCanvas();
+    const content = String(a.text ?? '');
+    if (!content.trim()) throw new Error('text must not be empty');
+    const color = a.color != null ? parseColor(a.color) : [...this.color];
+    const size = Math.max(5, +(a.size ?? 24));
+    const outlineColor = a.outlineColor != null ? parseColor(a.outlineColor) : null;
+    const outlineWidth = outlineColor ? (a.outlineWidth != null ? +a.outlineWidth : Math.max(2, Math.round(size * 0.14))) : 0;
+    const op = {
+      type: 'text', text: content, x: +(a.x ?? 0), y: +(a.y ?? 0), size, color,
+      font: a.font ?? 'sans', align: a.align ?? 'left',
+      lineHeight: +(a.lineHeight ?? 1.28), ...(a.letterSpacing != null && { letterSpacing: +a.letterSpacing }),
+      maxWidth: +(a.maxWidth ?? 0), angle: +(a.angle ?? 0),
+      ...(outlineColor && { outlineColor, outlineWidth }),
+      opacity: +(a.opacity ?? 1),
+    };
+    const li = a.layer == null ? c.active : c.layerIndex(a.layer);
+    let m;
+    const run = () => { m = c.drawText(op); pushLayerOp(c, op, li); };
+    if (a.layer == null) { c.snapshot(); run(); } else c.onLayer(li, run);
+    return text(`Drew text "${content.replace(/\s+/g, ' ').slice(0, 32)}" (${m.width}x${m.height} px, ${m.lines} line${m.lines === 1 ? '' : 's'}) on layer "${c.layers[li].name}".`);
+  }
+
+  async loadImageTool(a = {}) {
+    if (!a.path) throw new Error('path is required');
+    const file = resolve(String(a.path));
+    if (!existsSync(file)) throw new Error(`Image file not found: ${file}`);
+    const decoded = decodePNG(readFileSync(file));
+    const asCanvas = a.asCanvas || !this.canvas;
+    if (asCanvas) {
+      const W = a.width != null ? Math.round(+a.width) : decoded.width;
+      const H = a.height != null ? Math.round(+a.height) : decoded.height;
+      const canvas = new Canvas(W, H, 'transparent');
+      if (a.layer) canvas.layers[0].name = String(a.layer).trim();
+      canvas.blitImage(decoded.data, decoded.width, decoded.height, { x: a.x ?? 0, y: a.y ?? 0, width: W, height: H, opacity: a.opacity ?? 1, filter: a.filter ?? 'bilinear' });
+      const live = await this.startDrawing(canvas, this.subject);
+      return text(`Loaded ${decoded.width}x${decoded.height} PNG from ${file} as a ${W}x${H} canvas.${live}`);
+    }
+    const c = this.requireCanvas();
+    let li = c.active;
+    if (a.layer != null) {
+      const existing = c.layers.findIndex((l) => l.name.toLowerCase() === String(a.layer).trim().toLowerCase());
+      if (existing >= 0) li = existing;
+      else li = c.addLayer(String(a.layer).trim(), 1);
+    } else {
+      li = c.addLayer(undefined, 1);
+    }
+    const dw = a.width != null ? Math.round(+a.width) : decoded.width;
+    const dh = a.height != null ? Math.round(+a.height) : decoded.height;
+    const paint = () => {
+      c.blitImage(decoded.data, decoded.width, decoded.height, { x: a.x ?? 0, y: a.y ?? 0, width: dw, height: dh, opacity: a.opacity ?? 1, filter: a.filter ?? 'bilinear' });
+      c.layers[li] = { ...c.layers[li], ops: [] };
+    };
+    if (a.layer != null && c.layers[li] && li !== c.active) c.onLayer(li, paint);
+    else { if (a.layer != null && li === c.active) c.snapshot(); paint(); }
+    return text(`Loaded ${decoded.width}x${decoded.height} PNG onto layer "${c.layers[li].name}" at (${a.x ?? 0}, ${a.y ?? 0}) as ${dw}x${dh}.`);
+  }
+
+  layerEffectTool(a = {}) {
+    const c = this.requireCanvas();
+    const effect = a.effect ?? 'outline';
+    if (!['outline', 'shadow', 'glow'].includes(effect)) throw new Error('effect must be "outline", "shadow" or "glow"');
+    const size = a.size != null ? +a.size : 6;
+    const blur = a.blur != null ? +a.blur : (effect === 'outline' ? 0 : 4);
+    const dx = a.dx != null ? +a.dx : 0;
+    const dy = a.dy != null ? +a.dy : (effect === 'shadow' ? 4 : 0);
+    const color = a.color != null ? parseColor(a.color) : (effect === 'shadow' ? [0, 0, 0, 115] : [255, 255, 255, 255]);
+    const opacity = a.opacity != null ? +a.opacity : 1;
+
+    const allVisible = a.layer === 'all';
+    if (allVisible) {
+      let targetIdx;
+      if (a.targetLayer != null) {
+        targetIdx = c.layerIndex(a.targetLayer);
+        // Composite all visible layers EXCEPT targetLayer so re-running does not double-grow the halo.
+        const saved = c.layers[targetIdx].visible;
+        c.layers[targetIdx] = { ...c.layers[targetIdx], visible: false };
+        const src = c.composite();
+        c.layers[targetIdx] = { ...c.layers[targetIdx], visible: saved };
+        c.onLayer(targetIdx, () => c.applyLayerEffect(src, { effect, size, blur, dx, dy, color, opacity, behind: true }, targetIdx));
+      } else {
+        const src = c.composite();
+        c.snapshot(false);
+        const insertAt = c.layers[0].paper ? 1 : 0;
+        let name = effect === 'outline' ? 'Outline' : effect === 'shadow' ? 'Shadow' : 'Glow';
+        let k = 2;
+        while (c.layers.some((l) => l.name.toLowerCase() === name.toLowerCase())) name = `${effect}-${k++}`;
+        c.layers.splice(insertAt, 0, { name, visible: true, opacity: 1, data: new Uint8ClampedArray(c.width * c.height * 4), ops: [] });
+        if (c.active >= insertAt) c.active++;
+        targetIdx = insertAt;
+        c.applyLayerEffect(src, { effect, size, blur, dx, dy, color, opacity, behind: false }, targetIdx);
+      }
+      return text(`Applied ${effect} (size ${size}px) from all visible layers onto layer "${c.layers[targetIdx].name}".`);
+    }
+
+    const srcIdx = c.layerIndex(a.layer);
+    const dstIdx = a.targetLayer != null ? c.layerIndex(a.targetLayer) : srcIdx;
+    const srcPx = layerPixels(c.layers[srcIdx]);
+    const op = { type: 'effect', effect, size, blur, dx, dy, color, opacity, behind: true };
+    c.onLayer(dstIdx, () => {
+      c.applyLayerEffect(srcPx, op, dstIdx);
+      if (dstIdx === srcIdx) pushLayerOp(c, op, dstIdx);
+      else c.layers[dstIdx] = { ...c.layers[dstIdx], ops: [] };
+    });
+    return text(`Applied ${effect} (size ${size}px) ${dstIdx === srcIdx ? `behind layer "${c.layers[srcIdx].name}"` : `from "${c.layers[srcIdx].name}" onto "${c.layers[dstIdx].name}"`}.`);
+  }
+
+  tweenFramesTool(a = {}) {
+    const animation = this.requireAnimation();
+    const { frames, blank } = animation;
+    const startFrame = a.startFrame ?? 1;
+    const endFrame = a.endFrame ?? frames.length;
+    if (!Number.isInteger(startFrame) || !Number.isInteger(endFrame) || startFrame < 1 || endFrame > frames.length || startFrame >= endFrame) {
+      throw new Error(`startFrame (${startFrame}) and endFrame (${endFrame}) must satisfy 1 <= startFrame < endFrame <= ${frames.length}`);
+    }
+    const baseIdx = (a.baseFrame ?? startFrame) - 1;
+    const srcIdx = (a.sourceFrame ?? startFrame) - 1;
+    if (baseIdx < 0 || baseIdx >= frames.length || srcIdx < 0 || srcIdx >= frames.length) throw new Error('baseFrame/sourceFrame out of range');
+    const srcCanvas = frames[srcIdx] ?? blank;
+    const srcLi = srcCanvas.layerIndex(a.layer);
+    const srcLayer = srcCanvas.layers[srcLi];
+    const layerName = srcLayer.name;
+
+    const from = { dx: 0, dy: 0, scaleX: 1, scaleY: 1, rotate: 0, opacity: srcLayer.opacity, ...(a.from || {}) };
+    const to = { dx: from.dx, dy: from.dy, scaleX: from.scaleX, scaleY: from.scaleY, rotate: from.rotate, opacity: from.opacity, ...(a.to || {}) };
+    const easing = a.easing ?? 'linear';
+    const count = endFrame - startFrame + 1;
+    const denom = a.seamless ? count : Math.max(1, count - 1);
+
+    for (let f = startFrame; f <= endFrame; f++) {
+      const idx = f - 1;
+      if (!frames[idx]) frames[idx] = (frames[baseIdx] ?? blank).fork();
+      const fc = frames[idx];
+      fc.unpack();
+      let li = fc.layers.findIndex((l) => l.name.toLowerCase() === layerName.toLowerCase());
+      if (li < 0) {
+        fc.layers.push({ ...srcLayer, data: layerPixels(srcLayer).slice(), ops: [...(srcLayer.ops || [])] });
+        li = fc.layers.length - 1;
+      }
+      const rawT = (f - startFrame) / denom;
+      const w = easeValue(easing, rawT);
+      const lerp = (u, v) => u + (v - u) * w;
+      fc.transformLayer(li, {
+        dx: lerp(from.dx, to.dx),
+        dy: lerp(from.dy, to.dy),
+        scaleX: lerp(from.scaleX, to.scaleX),
+        scaleY: lerp(from.scaleY, to.scaleY),
+        rotate: lerp(from.rotate, to.rotate),
+        opacity: lerp(from.opacity, to.opacity),
+        anchor: a.anchor,
+        wrap: !!a.wrap,
+      }, srcLayer);
+      if (fc !== this.canvas) fc.pack();
+    }
+    return text(`Tweened layer "${layerName}" across frames ${startFrame}..${endFrame} (${count} frames, easing=${easing}${a.seamless ? ', seamless' : ''}).`);
+  }
+
+  viewCanvasTool(a = {}) {
+    if (a.sheet) {
+      const { frames, blank, fps, frame: activeFrame } = this.requireAnimation();
+      const n = frames.length;
+      const cols = Math.max(1, Math.ceil(Math.sqrt(n)));
+      const rows = Math.ceil(n / cols);
+      const cellMax = Math.max(64, Math.min(256, Math.floor(1024 / Math.max(cols, rows))));
+      const k = Math.min(1, cellMax / Math.max(blank.width, blank.height));
+      const cw = Math.max(1, Math.round(blank.width * k)), ch = Math.max(1, Math.round(blank.height * k));
+      const pad = 2, W = cols * cw + (cols - 1) * pad, H = rows * ch + (rows - 1) * pad;
+      const sheetPx = new Uint8ClampedArray(W * H * 4);
+      for (let i = 0; i < sheetPx.length; i += 4) { sheetPx[i] = 36; sheetPx[i + 1] = 40; sheetPx[i + 2] = 48; sheetPx[i + 3] = 255; }
+      for (let fi = 0; fi < n; fi++) {
+        const col = fi % cols, row = Math.floor(fi / cols);
+        const ox = col * (cw + pad), oy = row * (ch + pad);
+        const comp = (frames[fi] ?? blank).composite();
+        const tile = k < 1 ? resize(comp, blank.width, blank.height, cw, ch) : comp;
+        for (let y = 0; y < ch; y++) sheetPx.set(tile.subarray(y * cw * 4, (y + 1) * cw * 4), ((oy + y) * W + ox) * 4);
+        stampTinyText(sheetPx, W, H, `#${fi + 1}`, ox + 3, oy + 3, 1, fi + 1 === activeFrame ? [255, 220, 80, 255] : [255, 255, 255, 255]);
+      }
+      const png = encodePNG(W, H, sheetPx);
+      return { content: [{ type: 'image', data: png.toString('base64'), mimeType: 'image/png' }, { type: 'text', text: `Animation sheet: ${n} frames (${cols}x${rows} grid, ${fps} fps, active #${activeFrame})` }] };
+    }
+
+    const c = a.frame != null ? this.frameCanvas(a.frame) : this.requireCanvas();
+    const only = a.layer == null ? null : c.layers[c.layerIndex(a.layer)];
+    let base = only ? layerPixels(only).slice() : c.composite().slice();
+
+    // Onion skin: composite tinted previous (rose) and next (cyan) frames underneath the current frame.
+    if (a.onionSkin && this.animation && !only) {
+      const span = typeof a.onionSkin === 'number' ? Math.max(1, Math.min(3, Math.round(a.onionSkin))) : 1;
+      const curFrame = a.frame ?? this.animation.frame;
+      const { frames, blank } = this.animation;
+      const ghost = new Uint8ClampedArray(c.width * c.height * 4);
+      const tintFrame = (fNum, tint, alphaScale) => {
+        if (fNum < 1 || fNum > frames.length || fNum === curFrame) return;
+        const fpx = (frames[fNum - 1] ?? blank).composite();
+        const tinted = new Uint8ClampedArray(fpx.length);
+        for (let i = 0; i < fpx.length; i += 4) {
+          if (fpx[i + 3] === 0) continue;
+          tinted[i] = Math.round(fpx[i] * 0.45 + tint[0] * 0.55);
+          tinted[i + 1] = Math.round(fpx[i + 1] * 0.45 + tint[1] * 0.55);
+          tinted[i + 2] = Math.round(fpx[i + 2] * 0.45 + tint[2] * 0.55);
+          tinted[i + 3] = fpx[i + 3];
+        }
+        over(ghost, tinted, alphaScale);
+      };
+      for (let d = span; d >= 1; d--) {
+        tintFrame(curFrame - d, [255, 70, 100], 0.28 / d);
+        tintFrame(curFrame + d, [50, 210, 255], 0.24 / d);
+      }
+      over(ghost, base, 1);
+      base = ghost;
+    }
+
+    let viewW = c.width, viewH = c.height, ox = 0, oy = 0;
+    if (a.crop) {
+      ox = Math.max(0, Math.min(c.width - 1, Math.floor(+a.crop.x)));
+      oy = Math.max(0, Math.min(c.height - 1, Math.floor(+a.crop.y)));
+      viewW = Math.max(1, Math.min(c.width - ox, Math.floor(+a.crop.width)));
+      viewH = Math.max(1, Math.min(c.height - oy, Math.floor(+a.crop.height)));
+      const sub = new Uint8ClampedArray(viewW * viewH * 4);
+      for (let y = 0; y < viewH; y++) {
+        sub.set(base.subarray(((oy + y) * c.width + ox) * 4, ((oy + y) * c.width + ox + viewW) * 4), y * viewW * 4);
+      }
+      base = sub;
+    }
+
+    const scale = a.scale ?? Math.max(1, Math.min(16, Math.ceil(256 / Math.max(viewW, viewH))));
+    const outW = viewW * scale, outH = viewH * scale;
+    let scaled = scale === 1 ? base : upscaleNearest(base, viewW, viewH, scale);
+
+    if (a.grid) {
+      scaled = scaled.slice();
+      const maxDim = Math.max(viewW, viewH);
+      const step = typeof a.grid === 'number' && a.grid >= 2 ? Math.round(a.grid)
+        : maxDim <= 64 ? 8 : maxDim <= 160 ? 16 : maxDim <= 320 ? 32 : maxDim <= 640 ? 64 : 100;
+      const blendLine = (px, py, major) => {
+        if (px < 0 || py < 0 || px >= outW || py >= outH) return;
+        const i = (py * outW + px) * 4, k = major ? 0.45 : 0.22;
+        const lum = scaled[i + 3] < 128 ? 200 : (scaled[i] * 0.3 + scaled[i + 1] * 0.59 + scaled[i + 2] * 0.11);
+        const g = lum > 140 ? 20 : 235;
+        scaled[i] = scaled[i] * (1 - k) + g * k;
+        scaled[i + 1] = scaled[i + 1] * (1 - k) + (major ? 140 : g) * k;
+        scaled[i + 2] = scaled[i + 2] * (1 - k) + (major ? 255 : g) * k;
+        scaled[i + 3] = Math.max(scaled[i + 3], Math.round(255 * k));
+      };
+      const firstX = Math.ceil(ox / step) * step, firstY = Math.ceil(oy / step) * step;
+      for (let gx = firstX; gx < ox + viewW; gx += step) {
+        const sx = (gx - ox) * scale, major = gx % (step * 2) === 0;
+        for (let py = 0; py < outH; py++) blendLine(sx, py, major);
+        if (sx + 24 < outW) stampTinyText(scaled, outW, outH, String(gx), sx + 2, 2, 1);
+      }
+      for (let gy = firstY; gy < oy + viewH; gy += step) {
+        const sy = (gy - oy) * scale, major = gy % (step * 2) === 0;
+        for (let px = 0; px < outW; px++) blendLine(px, sy, major);
+        if (gy > oy && sy + 10 < outH) stampTinyText(scaled, outW, outH, String(gy), 2, sy + 2, 1);
+      }
+    }
+
+    const png = encodePNG(outW, outH, scaled);
+    const cropNote = a.crop ? ` · crop (${ox},${oy} ${viewW}x${viewH})` : '';
+    const gridNote = a.grid ? ' · grid on' : '';
+    const onionNote = a.onionSkin ? ' · onionSkin on' : '';
+    return { content: [{ type: 'image', data: png.toString('base64'), mimeType: 'image/png' },
+      { type: 'text', text: `${this.status()}${only ? ` · showing only layer "${only.name}"` : ''}${cropNote}${gridNote}${onionNote} · shown at ${scale}x` }] };
   }
 
   saveFrames(directory) {
@@ -929,21 +1524,6 @@ export class DrawingBoard {
     return text(`Saved ${frames.length} numbered PNGs to ${out}`);
   }
 
-  drawShape(a) {
-    const c = this.requireCanvas();
-    const fill = a.fill ?? true, outline = a.outline ?? false, erase = !!this.brush.erase;
-    const g = shapeGeometry(a.shape, a, a.points);
-    c.snapshot();
-    if (fill) fillShape(c, g, this.color, this.brush.opacity, erase);
-    const seed = outline ? ++c.strokeCount : undefined;
-    if (outline) c.stroke(g.outline, this.brush, this.color, seed);
-    const args = a.shape === 'ellipse' ? { cx: +a.cx, cy: +a.cy, rx: +a.rx, ry: +a.ry }
-      : a.shape === 'rectangle' ? { x: +a.x, y: +a.y, width: +a.width, height: +a.height }
-      : { points: g.polygon.map(([x, y]) => [+x, +y]) };
-    pushLayerOp(c, { type: 'shape', shape: a.shape, args, fill, outline, brushName: this.brushName, brush: { ...this.brush }, color: [...this.color], erase, ...(seed != null && { seed }) });
-    return text(`${erase ? 'Erased' : 'Drew'} ${a.shape}.`);
-  }
-
   /** The erase tool: a path, a shape or a whole layer, with an eraser that does not replace the selected brush. */
   erase(a) {
     const c = this.requireCanvas();
@@ -952,25 +1532,23 @@ export class DrawingBoard {
     const brush = makeBrush(name, a);
     const list = a.strokes || (a.points ? [a.points] : null);
     if (!list?.length && !a.shape && !a.all) throw new Error('Pass points or strokes (a path to erase along), shape (an area) or all=true (the whole layer)');
-    const g = a.shape ? shapeGeometry(a.shape, a, a.polygon) : null;
+    const g = a.shape ? shapeGeometry(a.shape, a, a.polygon ?? a.points) : null;
     const cleanList = list ? list.map((s) => s.map((p) => (Array.isArray(p) ? [+p[0], +p[1]] : [+p.x, +p.y]))) : null;
-    const li = c.layerIndex(a.layer), before = c.layers[li].data;
+    const li = c.layerIndex(a.layer), before = layerPixels(c.layers[li]);
     c.onLayer(li, () => {
       if (a.all) { c.clearLayer(); c.layers[li] = { ...c.layers[li], ops: [] }; this.recorder.frame(c); }
       if (g) { fillShape(c, g, [0, 0, 0, 0], brush.opacity, true); this.recorder.frame(c); }
-      const seeds = cleanList ? cleanList.map(() => ++c.strokeCount) : undefined;
-      if (cleanList) cleanList.forEach((s, k) => { c.stroke(s, brush, [0, 0, 0, 255], seeds[k]); this.recorder.frame(c); });
-      if (g || cleanList) {
-        const args = !g ? undefined : a.shape === 'ellipse' ? { cx: +a.cx, cy: +a.cy, rx: +a.rx, ry: +a.ry }
-          : a.shape === 'rectangle' ? { x: +a.x, y: +a.y, width: +a.width, height: +a.height }
-          : { points: g.polygon.map(([x, y]) => [+x, +y]) };
-        pushLayerOp(c, { type: 'erase', eraser: name, brush: { ...brush }, ...(g && { shape: a.shape, args }), ...(cleanList && { strokes: cleanList, seeds }) }, li);
+      const seeds = cleanList && !a.shape ? cleanList.map(() => ++c.strokeCount) : (a.strokes ? cleanList.map(() => ++c.strokeCount) : undefined);
+      if (cleanList && (!a.shape || a.strokes)) cleanList.forEach((s, k) => { c.stroke(s, brush, [0, 0, 0, 255], seeds[k]); this.recorder.frame(c); });
+      if (g || (cleanList && (!a.shape || a.strokes))) {
+        const args = g ? shapeOpArgs(a.shape, a, g) : undefined;
+        pushLayerOp(c, { type: 'erase', eraser: name, brush: { ...brush }, ...(g && { shape: a.shape, args }), ...(cleanList && (!a.shape || a.strokes) && { strokes: cleanList, seeds }) }, li);
       }
     });
     const after = c.layers[li].data;
     let n = 0;
     for (let i = 0; i < after.length; i += 4) if (after[i] !== before[i] || after[i + 1] !== before[i + 1] || after[i + 2] !== before[i + 2] || after[i + 3] !== before[i + 3]) n++;
-    const layer = c.layers[li], what = a.all ? 'the whole layer' : [g && a.shape, cleanList && `${cleanList.length} path(s)`].filter(Boolean).join(' and ');
+    const layer = c.layers[li], what = a.all ? 'the whole layer' : [g && a.shape, cleanList && (!a.shape || a.strokes) && `${cleanList.length} path(s)`].filter(Boolean).join(' and ');
     this.log(`erase ${what} on layer ${li} with ${name}: ${n} px changed`);
     const back = layer.paper ? `the background color rgba(${layer.paper.join(', ')})` : 'transparent';
     if (!n) {
@@ -978,6 +1556,35 @@ export class DrawingBoard {
     }
     return text(`Erased ${n} pixel(s) of ${what} on layer "${layer.name}" with ${name}; they are now ${back}. Still selected: ${this.brushName} and rgba(${this.color.join(', ')}).`);
   }
+}
+
+function shapeOpArgs(shape, a, g) {
+  if (shape === 'ellipse') return { cx: +a.cx, cy: +a.cy, rx: +a.rx, ry: +a.ry, ...(a.angle && { angle: +a.angle }) };
+  if (shape === 'rectangle') return { x: +a.x, y: +a.y, width: +a.width, height: +a.height, ...(a.angle && { angle: +a.angle }) };
+  if (shape === 'rounded_rectangle') return { x: +a.x, y: +a.y, width: +a.width, height: +a.height, ...(a.radius != null && { radius: +a.radius }), ...(a.angle && { angle: +a.angle }) };
+  if (shape === 'arc') return { cx: +a.cx, cy: +a.cy, rx: +a.rx, ry: +(a.ry ?? a.rx), startAngle: +(a.startAngle ?? 0), endAngle: +(a.endAngle ?? 180), ...(a.close != null && { close: a.close }), ...(a.angle && { angle: +a.angle }) };
+  return { points: g.polygon.map(([x, y]) => [+x, +y]) };
+}
+
+function easeValue(easing, t) {
+  const u = Math.max(0, Math.min(1, t));
+  if (easing === 'ease_in') return u * u;
+  if (easing === 'ease_out') return 1 - (1 - u) * (1 - u);
+  if (easing === 'ease_in_out') return u < 0.5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2;
+  if (easing === 'ping_pong') return 0.5 - 0.5 * Math.cos(u * Math.PI * 2);
+  if (easing === 'sine') return Math.sin(u * Math.PI * 2);
+  return u;
+}
+
+function upscaleNearest(data, w, h, scale) {
+  const W = w * scale, out = new Uint8ClampedArray(W * h * scale * 4);
+  for (let y = 0; y < h * scale; y++) {
+    for (let x = 0; x < W; x++) {
+      const s = (((y / scale) | 0) * w + ((x / scale) | 0)) * 4;
+      out.set(data.subarray(s, s + 4), (y * W + x) * 4);
+    }
+  }
+  return out;
 }
 
 /** Brush sizes are pixels and the defaults suit ~256px: on a big canvas, tell the agent how much to scale them. */
@@ -1026,6 +1633,7 @@ function summarizeLayerOps(layer, fromFrame) {
 }
 
 function fillShape(c, g, color, opacity, erase) {
+  if (typeof c.fillShapeGeometry === 'function') return c.fillShapeGeometry(g, color, opacity, erase);
   if (g.ellipse) c.fillEllipse(...g.ellipse, color, opacity, erase);
   else c.fillPolygon(g.polygon, color, opacity, erase);
 }

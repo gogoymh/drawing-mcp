@@ -1,5 +1,7 @@
 // Layered RGBA canvas with paint-app brushes, a color palette, shapes, a fill bucket and undo.
 import { deflateSync, inflateSync } from 'node:zlib';
+import { buildShapeGeometry, renderLayerEffect } from './curves.js';
+import { paintTextOnCanvas } from './text.js';
 
 export const MAX_SIDE = 4096;
 const UNDO_LIMIT = 10;
@@ -88,20 +90,54 @@ export function parseColor(input) {
 const clamp255 = (v) => Math.max(0, Math.min(255, Math.round(v)));
 const clamp01 = (v) => Math.max(0, Math.min(1, Number.isFinite(+v) ? +v : 1));
 
-/** Source-over composite src onto dst in place, with an extra layer opacity. */
-function over(dst, src, opacity = 1) {
+export const BLEND_MODES = ['normal', 'multiply', 'screen', 'overlay', 'add'];
+
+function blendChannel(mode, cb, cs) {
+  if (mode === 'multiply') return cb * cs;
+  if (mode === 'screen') return cb + cs - cb * cs;
+  if (mode === 'overlay') return cb < 0.5 ? 2 * cb * cs : 1 - 2 * (1 - cb) * (1 - cs);
+  if (mode === 'add') return Math.min(1, cb + cs);
+  return cs;
+}
+
+/** Composite src onto dst in place with layer opacity, optional blend mode, and optional base-layer clipping alpha. */
+export function over(dst, src, opacity = 1, blendMode = 'normal', clipAlpha = null) {
   const k = opacity / 255;
-  for (let i = 0, n = dst.length; i < n; i += 4) {
+  if ((!blendMode || blendMode === 'normal') && !clipAlpha) {
+    for (let i = 0, n = dst.length; i < n; i += 4) {
+      const s = src[i + 3];
+      if (s === 0) continue;
+      const sa = s * k;
+      if (sa <= 0) continue;
+      if (sa >= 1 || dst[i + 3] === 0) {
+        dst[i] = src[i]; dst[i + 1] = src[i + 1]; dst[i + 2] = src[i + 2]; dst[i + 3] = sa * 255;
+        continue;
+      }
+      const da = dst[i + 3] / 255, oa = sa + da * (1 - sa);
+      for (let c = 0; c < 3; c++) dst[i + c] = (src[i + c] * sa + dst[i + c] * da * (1 - sa)) / oa;
+      dst[i + 3] = oa * 255;
+    }
+    return;
+  }
+  const mode = blendMode || 'normal';
+  for (let i = 0, p = 0, n = dst.length; i < n; i += 4, p++) {
     const s = src[i + 3];
     if (s === 0) continue;
-    const sa = s * k;
+    const ca = clipAlpha ? clipAlpha[p] / 255 : 1;
+    if (ca <= 0) continue;
+    const sa = s * k * ca;
     if (sa <= 0) continue;
-    if (sa >= 1 || dst[i + 3] === 0) { // most pixels: opaque paint or nothing below, so no mixing
+    const da = dst[i + 3] / 255;
+    if (da <= 0) {
       dst[i] = src[i]; dst[i + 1] = src[i + 1]; dst[i + 2] = src[i + 2]; dst[i + 3] = sa * 255;
       continue;
     }
-    const da = dst[i + 3] / 255, oa = sa + da * (1 - sa);
-    for (let k = 0; k < 3; k++) dst[i + k] = (src[i + k] * sa + dst[i + k] * da * (1 - sa)) / oa;
+    const oa = sa + da * (1 - sa);
+    for (let c = 0; c < 3; c++) {
+      const cb = dst[i + c] / 255, cs = src[i + c] / 255;
+      const bm = mode === 'normal' ? cs : blendChannel(mode, cb, cs);
+      dst[i + c] = ((sa * (1 - da) * cs + sa * da * bm + (1 - sa) * da * cb) / oa) * 255;
+    }
     dst[i + 3] = oa * 255;
   }
 }
@@ -125,9 +161,9 @@ export class Canvas {
     const data = new Uint8ClampedArray(width * height * 4);
     const bg = parseColor(background);
     if (bg[3] > 0) for (let i = 0; i < data.length; i += 4) data.set(bg, i);
-    // Layers bottom to top. Layer objects are replaced, never mutated in place, so undo entries can share them.
-    // paper: the color the eraser brings the background layer back to (none on a transparent canvas).
-    this.layers = [{ name: 'Background', visible: true, opacity: 1, data, ...(bg[3] > 0 && { paper: bg }) }];
+    // Layers bottom to top. Layer objects are replaced, never mutated in place, so undo entries and frames can share them.
+    // paper: the color the eraser brings the background layer back to; ops: brush/shape commands held on this layer.
+    this.layers = [{ name: 'Background', visible: true, opacity: 1, data, ops: [], ...(bg[3] > 0 && { paper: bg }) }];
     this.active = 0;
     this.history = [];
     this.strokeCount = 0;
@@ -219,6 +255,13 @@ export class Canvas {
   clearLayer() {
     const d = this.data, p = this.eraseColor();
     if (p[3] === 0) d.fill(0); else for (let i = 0; i < d.length; i += 4) d.set(p, i);
+    this.layers[this.active] = { ...this.layers[this.active], ops: [] };
+  }
+
+  /** Append one brush/shape/fill/erase operation to a layer's held operation list. */
+  pushOp(op, index = this.active) {
+    const l = this.layers[index];
+    this.layers[index] = { ...l, ops: [...(l.ops || []), op] };
   }
 
   undo() {
@@ -238,24 +281,41 @@ export class Canvas {
     return i;
   }
 
-  addLayer(name, opacity = 1) {
+  addLayer(name, opacity = 1, { blendMode = 'normal', alphaLock = false, clipToBelow = false } = {}) {
     if (this.layers.length >= MAX_LAYERS) throw new Error(`At most ${MAX_LAYERS} layers`);
+    if (!BLEND_MODES.includes(blendMode)) throw new Error(`Unknown blendMode "${blendMode}". Choose one of: ${BLEND_MODES.join(', ')}`);
     name = String(name || `Layer ${this.layers.length}`).trim();
     if (this.layers.some((l) => l.name.toLowerCase() === name.toLowerCase())) throw new Error(`A layer named "${name}" already exists`);
     this.snapshot(false);
     const at = this.active + 1;
-    this.layers.splice(at, 0, { name, visible: true, opacity: clamp01(opacity), data: new Uint8ClampedArray(this.width * this.height * 4) });
+    this.layers.splice(at, 0, {
+      name, visible: true, opacity: clamp01(opacity),
+      ...(blendMode !== 'normal' && { blendMode }),
+      ...(alphaLock && { alphaLock: true }),
+      ...(clipToBelow && { clipToBelow: true }),
+      data: new Uint8ClampedArray(this.width * this.height * 4), ops: [],
+    });
     this.active = at;
     return at;
   }
 
   selectLayer(ref) { this.active = this.layerIndex(ref); return this.active; }
 
-  setLayer(ref, { visible, opacity, name } = {}) {
+  setLayer(ref, { visible, opacity, name, blendMode, alphaLock, clipToBelow } = {}) {
     const i = this.layerIndex(ref), l = this.layers[i];
     if (name != null && this.layers.some((o, k) => k !== i && o.name.toLowerCase() === String(name).trim().toLowerCase())) throw new Error(`A layer named "${name}" already exists`);
+    if (blendMode != null && !BLEND_MODES.includes(blendMode)) throw new Error(`Unknown blendMode "${blendMode}". Choose one of: ${BLEND_MODES.join(', ')}`);
     this.snapshot(false);
-    this.layers[i] = { ...l, ...(visible != null && { visible: !!visible }), ...(opacity != null && { opacity: clamp01(opacity) }), ...(name != null && { name: String(name).trim() }) };
+    const next = {
+      ...l,
+      ...(visible != null && { visible: !!visible }),
+      ...(opacity != null && { opacity: clamp01(opacity) }),
+      ...(name != null && { name: String(name).trim() }),
+    };
+    if (blendMode != null) { if (blendMode === 'normal') delete next.blendMode; else next.blendMode = blendMode; }
+    if (alphaLock != null) { if (!alphaLock) delete next.alphaLock; else next.alphaLock = true; }
+    if (clipToBelow != null) { if (!clipToBelow) delete next.clipToBelow; else next.clipToBelow = true; }
+    this.layers[i] = next;
     return i;
   }
 
@@ -275,9 +335,14 @@ export class Canvas {
     const top = this.layers[i], below = this.layers[i - 1];
     if (!top.visible) throw new Error(`"${top.name}" is hidden. Show it (set_layer visible=true) or delete it first`);
     this.snapshot(false);
-    const data = below.data.slice();
-    over(data, top.data, top.opacity);
-    this.layers.splice(i - 1, 2, { ...below, data });
+    const belowPx = layerPixels(below), data = belowPx.slice();
+    let clipAlpha = null;
+    if (top.clipToBelow) {
+      clipAlpha = new Uint8Array(this.width * this.height);
+      for (let p = 0; p < clipAlpha.length; p++) clipAlpha[p] = belowPx[p * 4 + 3];
+    }
+    over(data, layerPixels(top), top.opacity, top.blendMode || 'normal', clipAlpha);
+    this.layers.splice(i - 1, 2, { ...below, data, ops: [] });
     if (this.active >= i) this.active--;
     return i - 1;
   }
@@ -287,23 +352,51 @@ export class Canvas {
     this.snapshot(false);
     const data = this.composite();
     const { name, paper } = this.layers[0];
-    this.layers = [{ name, visible: true, opacity: 1, data: data === this.layers[0].data ? data.slice() : data, ...(paper && { paper }) }];
+    this.layers = [{ name, visible: true, opacity: 1, data: data === this.layers[0].data ? data.slice() : data, ops: [], ...(paper && { paper }) }];
     this.active = 0;
   }
 
-  /** The picture as seen: visible layers composited bottom to top. Returns the layer's own buffer when only one shows. */
+  /** The picture as seen: visible layers composited bottom to top, respecting blend modes and clipping masks. */
   composite() {
-    const shown = this.layers.filter((l) => l.visible && l.opacity > 0);
-    if (shown.length === 1 && shown[0].opacity === 1) return layerPixels(shown[0]);
-    // An opaque bottom layer is copied in one go; layers above are mostly transparent and skip fast.
-    const first = shown[0]?.opacity === 1 ? shown.shift() : null;
-    const out = first ? (first.data ? first.data.slice() : layerPixels(first)) : new Uint8ClampedArray(this.width * this.height * 4);
-    for (const l of shown) over(out, layerPixels(l), l.opacity);
+    const hasSpecial = this.layers.some((l) => (l.blendMode && l.blendMode !== 'normal') || l.clipToBelow);
+    if (!hasSpecial) {
+      const shown = this.layers.filter((l) => l.visible && l.opacity > 0);
+      if (shown.length === 1 && shown[0].opacity === 1) return layerPixels(shown[0]);
+      const first = shown[0]?.opacity === 1 ? shown.shift() : null;
+      const out = first ? (first.data ? first.data.slice() : layerPixels(first)) : new Uint8ClampedArray(this.width * this.height * 4);
+      for (const l of shown) over(out, layerPixels(l), l.opacity);
+      return out;
+    }
+    const out = new Uint8ClampedArray(this.width * this.height * 4);
+    let baseLayer = null, baseAlpha = null;
+    for (let i = 0; i < this.layers.length; i++) {
+      const l = this.layers[i];
+      if (!l.clipToBelow || i === 0) {
+        baseLayer = l.visible && l.opacity > 0 ? l : null;
+        baseAlpha = null;
+        if (!baseLayer) continue;
+        over(out, layerPixels(l), l.opacity, l.blendMode || 'normal', null);
+      } else {
+        if (!baseLayer || !l.visible || l.opacity <= 0) continue;
+        if (!baseAlpha) {
+          const bp = layerPixels(baseLayer), bop = baseLayer.opacity;
+          baseAlpha = new Uint8Array(this.width * this.height);
+          for (let p = 0; p < baseAlpha.length; p++) baseAlpha[p] = Math.round(bp[p * 4 + 3] * bop);
+        }
+        over(out, layerPixels(l), l.opacity, l.blendMode || 'normal', baseAlpha);
+      }
+    }
     return out;
   }
 
   layerInfo() {
-    return this.layers.map((l, i) => ({ index: i, name: l.name, visible: l.visible, opacity: l.opacity, active: i === this.active }));
+    return this.layers.map((l, i) => ({
+      index: i, name: l.name, visible: l.visible, opacity: l.opacity, active: i === this.active,
+      ...(l.blendMode && l.blendMode !== 'normal' && { blendMode: l.blendMode }),
+      ...(l.alphaLock && { alphaLock: true }),
+      ...(l.clipToBelow && { clipToBelow: true }),
+      ...(l.ops?.length && { ops: l.ops.length }),
+    }));
   }
 
   /** Read one pixel of the given buffer (default: the active layer). */
@@ -313,11 +406,22 @@ export class Canvas {
     return Array.from(data.subarray(i, i + 4));
   }
 
-  /** Composite color over pixel i with coverage c (0..1), or erase when erase=true (toward the layer's paper color if it has one). */
+  /** Composite color over pixel i with coverage c (0..1), or erase when erase=true (respecting paper and alphaLock). */
   blend(i, color, c, erase) {
-    const d = this.data;
+    const d = this.data, layer = this.layers[this.active];
+    if (layer.alphaLock) {
+      if (d[i + 3] === 0) return;
+      if (erase) {
+        if (!layer.paper) return;
+        color = layer.paper;
+      }
+      const t = Math.min(1, (color[3] / 255) * c);
+      if (t <= 0) return;
+      for (let k = 0; k < 3; k++) d[i + k] = d[i + k] * (1 - t) + color[k] * t;
+      return;
+    }
     if (erase) {
-      const paper = this.layers[this.active].paper;
+      const paper = layer.paper;
       if (paper) { color = paper; } else {
         d[i + 3] = d[i + 3] * (1 - c);
         if (d[i + 3] === 0) d[i] = d[i + 1] = d[i + 2] = 0;
@@ -346,7 +450,7 @@ export class Canvas {
    * Draw a polyline with a brush. points: [[x,y], ...] in pixel coordinates (centers at .5 offsets are fine).
    * The brush builds one coverage mask for the whole stroke (so overlaps don't darken), then paints, erases or mixes with it.
    */
-  stroke(points, brush, color) {
+  stroke(points, brush, color, seedOverride) {
     if (!Array.isArray(points) || points.length === 0) throw new Error('stroke needs at least one [x, y] point');
     const pts = points.map((p) => {
       const [x, y] = Array.isArray(p) ? p : [p?.x, p?.y];
@@ -361,7 +465,7 @@ export class Canvas {
     const x1 = Math.min(this.width, Math.ceil(Math.max(...pts.map((p) => p[0])) + pad));
     const y1 = Math.min(this.height, Math.ceil(Math.max(...pts.map((p) => p[1])) + pad));
     const segs = pts.length === 1 ? [[pts[0], pts[0]]] : pts.slice(1).map((p, i) => [pts[i], p]);
-    const seed = ++this.strokeCount;
+    const seed = seedOverride ?? ++this.strokeCount;
     if (x1 <= x0 || y1 <= y0) return 0;
     const w = x1 - x0, h = y1 - y0, n = w * h;
     const m = { mask: new Float32Array(n), x0, y0, w, h, segs,
@@ -546,15 +650,21 @@ export class Canvas {
       sample = (x, y, mi, out) => { const o = ((y - by0) * bw + x - bx0) * 4; for (let q = 0; q < 4; q++) out[q] = pre[o + q]; return true; };
     }
     const out = new Float32Array(4);
+    const lock = !!this.layers[this.active].alphaLock;
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const mi = y * w + x, c = Math.min(1, mask[mi]);
         if (c <= 0) continue;
         const px = x0 + x, py = y0 + y;
+        const i = (py * W + px) * 4;
+        if (lock && src[i + 3] === 0) continue;
         if (!sample(px, py, mi, out)) continue;
-        const i = (py * W + px) * 4, a = src[i + 3] / 255, oa = a + (out[3] - a) * c;
-        for (let k = 0; k < 3; k++) d[i + k] = oa > 0 ? (src[i + k] * a + (out[k] - src[i + k] * a) * c) / oa : 0;
-        d[i + 3] = oa * 255;
+        const a = src[i + 3] / 255, oa = lock ? a : a + (out[3] - a) * c;
+        for (let k = 0; k < 3; k++) {
+          const targetRGB = out[3] > 0 && lock ? (out[k] / out[3]) * a : out[k];
+          d[i + k] = oa > 0 ? (src[i + k] * a + (targetRGB - src[i + k] * a) * c) / oa : 0;
+        }
+        if (!lock) d[i + 3] = oa * 255;
       }
     }
   }
@@ -582,6 +692,24 @@ export class Canvas {
     this.fillCoverage(x0, y0, x1, y1, (px, py) => ((px - cx) / rx) ** 2 + ((py - cy) / ry) ** 2 <= 1, color, opacity, erase);
   }
 
+  fillRotatedEllipse(cx, cy, rx, ry, rad, color, opacity = 1, erase = false) {
+    const cos = Math.cos(rad), sin = Math.sin(rad);
+    const bx = Math.hypot(rx * cos, ry * sin), by = Math.hypot(rx * sin, ry * cos);
+    const x0 = Math.max(0, Math.floor(cx - bx)), x1 = Math.min(this.width, Math.ceil(cx + bx));
+    const y0 = Math.max(0, Math.floor(cy - by)), y1 = Math.min(this.height, Math.ceil(cy + by));
+    this.fillCoverage(x0, y0, x1, y1, (px, py) => {
+      const dx = px - cx, dy = py - cy;
+      const ux = dx * cos + dy * sin, uy = -dx * sin + dy * cos;
+      return (ux / rx) ** 2 + (uy / ry) ** 2 <= 1;
+    }, color, opacity, erase);
+  }
+
+  fillShapeGeometry(g, color, opacity = 1, erase = false) {
+    if (g.ellipse) this.fillEllipse(...g.ellipse, color, opacity, erase);
+    else if (g.rotatedEllipse) this.fillRotatedEllipse(...g.rotatedEllipse, color, opacity, erase);
+    else this.fillPolygon(g.polygon, color, opacity, erase);
+  }
+
   fillCoverage(x0, y0, x1, y1, inside, color, opacity, erase = false) {
     if (x1 <= x0 || y1 <= y0) return;
     const w = x1 - x0, h = y1 - y0, mask = new Float32Array(w * h);
@@ -595,11 +723,160 @@ export class Canvas {
     this.applyMask(mask, x0, y0, w, h, color, erase);
   }
 
+  /** Paint a linear or radial multi-stop gradient across the canvas or clipped to `shape` geometry. */
+  drawGradient({ type = 'linear', gradientType, x0 = 0, y0 = 0, x1 = 0, y1 = this.height, cx = this.width / 2, cy = this.height / 2, r, r0 = 0, stops, opacity = 1, shape, shapeArgs } = {}) {
+    const gType = gradientType || type;
+    if (!Array.isArray(stops) || stops.length < 2) throw new Error('drawGradient needs at least 2 color stops');
+    const sorted = stops.map((s) => ({ offset: clamp01(s.offset), color: Array.isArray(s.color) ? s.color : parseColor(s.color) })).sort((a, b) => a.offset - b.offset);
+    const W = this.width, H = this.height;
+    let bx0 = 0, by0 = 0, bx1 = W, by1 = H, shapeMask = null;
+    if (shape) {
+      const g = shapeGeometry(shape, shapeArgs || {}, shapeArgs?.points);
+      let inside;
+      if (g.ellipse) {
+        const [ex, ey, erx, ery] = g.ellipse;
+        bx0 = Math.max(0, Math.floor(ex - erx)); bx1 = Math.min(W, Math.ceil(ex + erx));
+        by0 = Math.max(0, Math.floor(ey - ery)); by1 = Math.min(H, Math.ceil(ey + ery));
+        inside = (px, py) => ((px - ex) / erx) ** 2 + ((py - ey) / ery) ** 2 <= 1;
+      } else if (g.rotatedEllipse) {
+        const [ex, ey, erx, ery, rad] = g.rotatedEllipse, cos = Math.cos(rad), sin = Math.sin(rad);
+        const rxB = Math.hypot(erx * cos, ery * sin), ryB = Math.hypot(erx * sin, ery * cos);
+        bx0 = Math.max(0, Math.floor(ex - rxB)); bx1 = Math.min(W, Math.ceil(ex + rxB));
+        by0 = Math.max(0, Math.floor(ey - ryB)); by1 = Math.min(H, Math.ceil(ey + ryB));
+        inside = (px, py) => {
+          const dx = px - ex, dy = py - ey;
+          return ((dx * cos + dy * sin) / erx) ** 2 + ((-dx * sin + dy * cos) / ery) ** 2 <= 1;
+        };
+      } else {
+        const pts = g.polygon;
+        bx0 = Math.max(0, Math.floor(Math.min(...pts.map((p) => p[0])))); bx1 = Math.min(W, Math.ceil(Math.max(...pts.map((p) => p[0]))));
+        by0 = Math.max(0, Math.floor(Math.min(...pts.map((p) => p[1])))); by1 = Math.min(H, Math.ceil(Math.max(...pts.map((p) => p[1]))));
+        inside = (px, py) => {
+          let inPoly = false;
+          for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+            const [xi, yi] = pts[i], [xj, yj] = pts[j];
+            if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inPoly = !inPoly;
+          }
+          return inPoly;
+        };
+      }
+      if (bx1 <= bx0 || by1 <= by0) return;
+      const mw = bx1 - bx0, mh = by1 - by0;
+      shapeMask = new Float32Array(mw * mh);
+      for (let y = 0; y < mh; y++) {
+        for (let x = 0; x < mw; x++) {
+          let n = 0;
+          for (let sy = 0; sy < 4; sy++) for (let sx = 0; sx < 4; sx++) if (inside(bx0 + x + (sx + 0.5) / 4, by0 + y + (sy + 0.5) / 4)) n++;
+          shapeMask[y * mw + x] = n / 16;
+        }
+      }
+    }
+    // Precompute a 1024-entry RGBA LUT for fast per-pixel gradient evaluation.
+    const LUT_N = 1024, lut = new Float32Array(LUT_N * 4);
+    let si = 0;
+    for (let i = 0; i < LUT_N; i++) {
+      const t = i / (LUT_N - 1);
+      while (si + 1 < sorted.length - 1 && sorted[si + 1].offset < t) si++;
+      const a = sorted[si], b = sorted[si + 1];
+      const u = b.offset <= a.offset ? (t >= b.offset ? 1 : 0) : Math.max(0, Math.min(1, (t - a.offset) / (b.offset - a.offset)));
+      for (let k = 0; k < 4; k++) lut[i * 4 + k] = a.color[k] + (b.color[k] - a.color[k]) * u;
+    }
+    const dx = +x1 - +x0, dy = +y1 - +y0, len2 = dx * dx + dy * dy;
+    const radOuter = Number.isFinite(+r) && +r > 0 ? +r : Math.hypot(W, H) / 2;
+    const radInner = Math.max(0, Math.min(radOuter - 1e-3, +r0 || 0));
+    const mw = bx1 - bx0, col = [0, 0, 0, 0], op = clamp01(opacity);
+    for (let y = by0; y < by1; y++) {
+      for (let x = bx0; x < bx1; x++) {
+        const cov = shapeMask ? shapeMask[(y - by0) * mw + (x - bx0)] * op : op;
+        if (cov <= 0) continue;
+        const px = x + 0.5, py = y + 0.5;
+        let t;
+        if (gType === 'radial') {
+          const dist = Math.hypot(px - +cx, py - +cy);
+          t = (dist - radInner) / (radOuter - radInner);
+        } else {
+          t = len2 > 0 ? ((px - +x0) * dx + (py - +y0) * dy) / len2 : 0;
+        }
+        const li = Math.max(0, Math.min(LUT_N - 1, Math.round(t * (LUT_N - 1)))) * 4;
+        col[0] = lut[li]; col[1] = lut[li + 1]; col[2] = lut[li + 2]; col[3] = lut[li + 3];
+        this.blend((y * W + x) * 4, col, cov, false);
+      }
+    }
+  }
+
+  /** Apply an outline (sticker border), drop shadow or outer glow to layer `index` (or composite onto `targetIndex`). */
+  applyLayerEffect(srcPixels, opts, targetIndex = this.active) {
+    const fx = renderLayerEffect(srcPixels, this.width, this.height, opts);
+    const dst = this.layers[targetIndex];
+    const base = dst.data.slice();
+    // Effect goes UNDER existing paint when applied in-place on the source layer; OVER when written to a dedicated backing layer.
+    if (opts.behind !== false) {
+      const combined = fx.slice();
+      if (dst.paper && dst.paper[3] > 0) {
+        const paperBuf = new Uint8ClampedArray(this.width * this.height * 4);
+        for (let i = 0; i < paperBuf.length; i += 4) paperBuf.set(dst.paper, i);
+        over(paperBuf, fx, 1);
+        over(paperBuf, base, 1);
+        this.layers[targetIndex] = { ...dst, data: paperBuf };
+        return;
+      }
+      over(combined, base, 1);
+      this.layers[targetIndex] = { ...dst, data: combined };
+    } else {
+      over(base, fx, 1);
+      this.layers[targetIndex] = { ...dst, data: base };
+    }
+  }
+
+  /** Render text onto the active layer. */
+  drawText(opts) {
+    return paintTextOnCanvas(this, opts);
+  }
+
+  /** Blit an external RGBA image onto the active layer at (x, y) with optional width/height scaling (bilinear or nearest). */
+  blitImage(srcRGBA, srcW, srcH, { x = 0, y = 0, width = srcW, height = srcH, opacity = 1, filter = 'bilinear' } = {}) {
+    const dw = Math.max(1, Math.round(+width)), dh = Math.max(1, Math.round(+height));
+    const ox = Math.round(+x), oy = Math.round(+y), op = clamp01(opacity);
+    const W = this.width, H = this.height, col = [0, 0, 0, 0];
+    for (let dy = 0; dy < dh; dy++) {
+      const py = oy + dy;
+      if (py < 0 || py >= H) continue;
+      const sy = ((dy + 0.5) * srcH) / dh - 0.5;
+      for (let dx = 0; dx < dw; dx++) {
+        const px = ox + dx;
+        if (px < 0 || px >= W) continue;
+        const sx = ((dx + 0.5) * srcW) / dw - 0.5;
+        if (filter === 'nearest' || (dw === srcW && dh === srcH)) {
+          const ix = Math.max(0, Math.min(srcW - 1, Math.round(sx)));
+          const iy = Math.max(0, Math.min(srcH - 1, Math.round(sy)));
+          const si = (iy * srcW + ix) * 4;
+          col[0] = srcRGBA[si]; col[1] = srcRGBA[si + 1]; col[2] = srcRGBA[si + 2]; col[3] = srcRGBA[si + 3];
+        } else {
+          const x0 = Math.max(0, Math.min(srcW - 1, Math.floor(sx))), x1 = Math.max(0, Math.min(srcW - 1, x0 + 1));
+          const y0 = Math.max(0, Math.min(srcH - 1, Math.floor(sy))), y1 = Math.max(0, Math.min(srcH - 1, y0 + 1));
+          const fx = Math.max(0, Math.min(1, sx - x0)), fy = Math.max(0, Math.min(1, sy - y0));
+          const w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
+          const i00 = (y0 * srcW + x0) * 4, i10 = (y0 * srcW + x1) * 4, i01 = (y1 * srcW + x0) * 4, i11 = (y1 * srcW + x1) * 4;
+          const a00 = (srcRGBA[i00 + 3] / 255) * w00, a10 = (srcRGBA[i10 + 3] / 255) * w10;
+          const a01 = (srcRGBA[i01 + 3] / 255) * w01, a11 = (srcRGBA[i11 + 3] / 255) * w11;
+          const aSum = a00 + a10 + a01 + a11;
+          if (aSum <= 0) continue;
+          for (let k = 0; k < 3; k++) {
+            col[k] = (srcRGBA[i00 + k] * a00 + srcRGBA[i10 + k] * a10 + srcRGBA[i01 + k] * a01 + srcRGBA[i11 + k] * a11) / aSum;
+          }
+          col[3] = aSum * 255;
+        }
+        if (col[3] > 0) this.blend((py * W + px) * 4, col, op, false);
+      }
+    }
+  }
+
   /** Flood fill the contiguous region around (x, y) whose color is within tolerance (0..255) of the seed. */
   floodFill(x, y, color, tolerance = 0, opacity = 1) {
     x = Math.floor(x); y = Math.floor(y);
     const seed = this.getPixel(x, y);
     const { width: W, height: H, data: d } = this;
+    const lock = !!this.layers[this.active].alphaLock;
     const match = (p) => {
       const i = p * 4;
       return Math.abs(d[i] - seed[0]) <= tolerance && Math.abs(d[i + 1] - seed[1]) <= tolerance &&
@@ -619,9 +896,9 @@ export class Canvas {
       if (py > 0 && !seen[p - W]) { seen[p - W] = 1; stack.push(p - W); }
       if (py < H - 1 && !seen[p + W]) { seen[p + W] = 1; stack.push(p + W); }
     }
-    // Replace (not composite) for an opaque fill so the region becomes exactly the chosen color.
+    // Replace (not composite) for an opaque fill so the region becomes exactly the chosen color, unless alphaLock is on.
     for (const p of region) {
-      if (opacity >= 1) d.set(color, p * 4);
+      if (!lock && opacity >= 1) d.set(color, p * 4);
       else this.blend(p * 4, color, opacity, false);
     }
     return region.length;
@@ -639,4 +916,207 @@ export class Canvas {
     }
     return out;
   }
+
+  /** Bounding box and center of a layer's held strokes/shapes, falling back to painted pixels or canvas center. */
+  layerBounds(index = this.active, srcLayer = this.layers[index]) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const eat = (x, y) => { if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y; };
+    for (const op of srcLayer.ops || []) {
+      if (op.strokes) for (const s of op.strokes) for (const [x, y] of s) eat(x, y);
+      if (op.shape === 'ellipse' || op.shape === 'arc') { const { cx, cy, rx, ry = rx } = op.args; eat(cx - rx, cy - ry); eat(cx + rx, cy + ry); }
+      else if (op.shape === 'rectangle' || op.shape === 'rounded_rectangle') { const { x, y, width, height } = op.args; eat(x, y); eat(x + width, y + height); }
+      else if (op.shape === 'polygon') for (const [x, y] of op.args.points) eat(x, y);
+      if (op.type === 'fill' || op.type === 'text') eat(op.x, op.y);
+      if (op.type === 'gradient' && op.shape) {
+        const g = shapeGeometry(op.shape, op.shapeArgs, op.shapeArgs?.points);
+        for (const [x, y] of g.outline) eat(x, y);
+      }
+    }
+    if (!Number.isFinite(x0)) {
+      const px = layerPixels(srcLayer), W = this.width, H = this.height;
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (px[(y * W + x) * 4 + 3] > 0) eat(x, y);
+    }
+    if (!Number.isFinite(x0)) return { x0: 0, y0: 0, x1: this.width, y1: this.height, cx: this.width / 2, cy: this.height / 2, empty: true };
+    return { x0: +x0.toFixed(1), y0: +y0.toFixed(1), x1: +x1.toFixed(1), y1: +y1.toFixed(1), cx: +((x0 + x1) / 2).toFixed(1), cy: +((y0 + y1) / 2).toFixed(1) };
+  }
+
+  /** Re-render a list of held brush/shape operations onto a fresh pixel buffer for layer index (no undo side-effects). */
+  replayOps(index, ops) {
+    const prev = this.active, target = this.layers[index];
+    const data = new Uint8ClampedArray(this.width * this.height * 4);
+    if (target.paper && target.paper[3] > 0) for (let i = 0; i < data.length; i += 4) data.set(target.paper, i);
+    this.layers[index] = { ...target, data, ops };
+    this.active = index;
+    try {
+      for (const op of ops) {
+        if (op.type === 'stroke') {
+          op.strokes.forEach((pts, k) => this.stroke(pts, op.brush, op.color, op.seeds?.[k]));
+        } else if (op.type === 'shape') {
+          const g = shapeGeometry(op.shape, op.args, op.args.points);
+          if (op.fill) this.fillShapeGeometry(g, op.color, op.brush.opacity, !!op.erase);
+          if (op.outline) this.stroke(g.outline, op.brush, op.color, op.seed);
+        } else if (op.type === 'fill') {
+          this.floodFill(op.x, op.y, op.erase ? this.eraseColor() : op.color, op.tolerance ?? 0);
+        } else if (op.type === 'erase') {
+          if (op.shape) {
+            const g = shapeGeometry(op.shape, op.args, op.args.points);
+            this.fillShapeGeometry(g, [0, 0, 0, 0], op.brush.opacity, true);
+          }
+          if (op.strokes) op.strokes.forEach((pts, k) => this.stroke(pts, op.brush, [0, 0, 0, 255], op.seeds?.[k]));
+        } else if (op.type === 'gradient') {
+          this.drawGradient(op);
+        } else if (op.type === 'text') {
+          this.drawText(op);
+        } else if (op.type === 'effect') {
+          this.applyLayerEffect(this.layers[index].data, op, index);
+        }
+      }
+    } finally {
+      this.active = prev;
+    }
+  }
+
+  /** Transform one layer in place: re-strokes held brush ops cleanly, or warps/wraps pixels when ops are empty or raster-only. */
+  transformLayer(index, { dx = 0, dy = 0, scaleX = 1, scaleY = 1, rotate = 0, anchor, wrap = false, opacity } = {}, srcLayer = this.layers[index]) {
+    if ([dx, dy, scaleX, scaleY, rotate].some((v) => !Number.isFinite(+v))) throw new Error('dx, dy, scaleX, scaleY and rotate must be finite numbers');
+    const dst = this.layers[index], nextOpacity = opacity != null ? clamp01(opacity) : dst.opacity;
+    if (wrap) {
+      const data = shiftPixels(layerPixels(srcLayer), this.width, this.height, +dx, +dy, true, dst.paper);
+      this.layers[index] = { ...dst, opacity: nextOpacity, data, ops: [] };
+      return;
+    }
+    const b = this.layerBounds(index, srcLayer);
+    const [ax, ay] = Array.isArray(anchor) && anchor.length >= 2 ? [+anchor[0], +anchor[1]] : [b.cx, b.cy];
+    if (srcLayer.ops?.length) {
+      const ops = transformOps(srcLayer.ops, { dx: +dx, dy: +dy, scaleX: +scaleX, scaleY: +scaleY, rotate: +rotate, ax, ay });
+      this.layers[index] = { ...dst, opacity: nextOpacity };
+      this.replayOps(index, ops);
+      return;
+    }
+    const data = (+rotate === 0 && +scaleX === 1 && +scaleY === 1)
+      ? shiftPixels(layerPixels(srcLayer), this.width, this.height, +dx, +dy, false, dst.paper)
+      : warpPixels(layerPixels(srcLayer), this.width, this.height, { dx: +dx, dy: +dy, scaleX: +scaleX, scaleY: +scaleY, rotate: +rotate, ax, ay }, dst.paper);
+    this.layers[index] = { ...dst, opacity: nextOpacity, data, ops: [] };
+  }
+}
+
+/** Rectangle, rounded_rectangle, ellipse, arc or polygon from tool arguments. */
+export function shapeGeometry(shape, a, poly = a?.points) {
+  return buildShapeGeometry(shape, a, poly);
+}
+
+function warpPixels(src, W, H, { dx, dy, scaleX, scaleY, rotate, ax, ay }, paper) {
+  const out = new Uint8ClampedArray(W * H * 4);
+  if (paper && paper[3] > 0) for (let i = 0; i < out.length; i += 4) out.set(paper, i);
+  if (scaleX === 0 || scaleY === 0) return out;
+  const rad = (rotate * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const ux = x - dx - ax, uy = y - dy - ay;
+      const sx = ax + (ux * cos + uy * sin) / scaleX;
+      const sy = ay + (-ux * sin + uy * cos) / scaleY;
+      if (sx < -0.5 || sx >= W - 0.5 || sy < -0.5 || sy >= H - 0.5) continue;
+      const x0 = Math.max(0, Math.min(W - 1, Math.floor(sx))), x1 = Math.max(0, Math.min(W - 1, x0 + 1));
+      const y0 = Math.max(0, Math.min(H - 1, Math.floor(sy))), y1 = Math.max(0, Math.min(H - 1, y0 + 1));
+      const fx = Math.max(0, Math.min(1, sx - x0)), fy = Math.max(0, Math.min(1, sy - y0));
+      const w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
+      const i00 = (y0 * W + x0) * 4, i10 = (y0 * W + x1) * 4, i01 = (y1 * W + x0) * 4, i11 = (y1 * W + x1) * 4;
+      const a00 = (src[i00 + 3] / 255) * w00, a10 = (src[i10 + 3] / 255) * w10, a01 = (src[i01 + 3] / 255) * w01, a11 = (src[i11 + 3] / 255) * w11;
+      const aSum = a00 + a10 + a01 + a11;
+      if (aSum <= 0) continue;
+      const di = (y * W + x) * 4;
+      const col = [
+        (src[i00] * a00 + src[i10] * a10 + src[i01] * a01 + src[i11] * a11) / aSum,
+        (src[i00 + 1] * a00 + src[i10 + 1] * a10 + src[i01 + 1] * a01 + src[i11 + 1] * a11) / aSum,
+        (src[i00 + 2] * a00 + src[i10 + 2] * a10 + src[i01 + 2] * a01 + src[i11 + 2] * a11) / aSum,
+      ];
+      if (paper && paper[3] > 0) {
+        const da = out[di + 3] / 255, oa = aSum + da * (1 - aSum);
+        for (let k = 0; k < 3; k++) out[di + k] = (col[k] * aSum + out[di + k] * da * (1 - aSum)) / oa;
+        out[di + 3] = oa * 255;
+      } else {
+        out[di] = col[0]; out[di + 1] = col[1]; out[di + 2] = col[2]; out[di + 3] = aSum * 255;
+      }
+    }
+  }
+  return out;
+}
+
+function shiftPixels(src, W, H, dx, dy, wrap, paper) {
+  const out = new Uint8ClampedArray(W * H * 4);
+  if (wrap) {
+    const ox = ((Math.round(dx) % W) + W) % W, oy = ((Math.round(dy) % H) + H) % H;
+    for (let y = 0; y < H; y++) {
+      const dyRow = ((y + oy) % H) * W * 4, syRow = y * W * 4, right = (W - ox) * 4;
+      if (right > 0) out.set(src.subarray(syRow, syRow + right), dyRow + ox * 4);
+      if (ox > 0) out.set(src.subarray(syRow + right, syRow + W * 4), dyRow);
+    }
+    return out;
+  }
+  if (paper && paper[3] > 0) for (let i = 0; i < out.length; i += 4) out.set(paper, i);
+  const ix = Math.round(dx), iy = Math.round(dy);
+  const sx0 = Math.max(0, -ix), sx1 = Math.min(W, W - ix), sy0 = Math.max(0, -iy), sy1 = Math.min(H, H - iy);
+  if (sx1 <= sx0 || sy1 <= sy0) return out;
+  const span = (sx1 - sx0) * 4;
+  for (let sy = sy0; sy < sy1; sy++) out.set(src.subarray((sy * W + sx0) * 4, (sy * W + sx0) * 4 + span), ((sy + iy) * W + sx0 + ix) * 4);
+  return out;
+}
+
+function transformOps(ops, { dx, dy, scaleX, scaleY, rotate, ax, ay }) {
+  const rad = (rotate * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+  const sizeScale = Math.sqrt(Math.max(0.01, Math.abs(scaleX * scaleY)));
+  const pt = ([x, y]) => {
+    const ux = (x - ax) * scaleX, uy = (y - ay) * scaleY;
+    return [+(ax + ux * cos - uy * sin + dx).toFixed(2), +(ay + ux * sin + uy * cos + dy).toFixed(2)];
+  };
+  const scaleBrush = (b) => ({ ...b, size: Math.max(1, +(b.size * sizeScale).toFixed(2)), ...(b.tip === 'flat' && rotate ? { angle: (b.angle ?? 45) + rotate } : {}) });
+  const mapShape = (shape, args) => {
+    if (shape === 'polygon') return { shape: 'polygon', args: { ...args, points: args.points.map(pt), angle: 0 } };
+    if (shape === 'rectangle' || shape === 'rounded_rectangle') {
+      const cx = args.x + args.width / 2, cy = args.y + args.height / 2;
+      const [ncx, ncy] = pt([cx, cy]);
+      const nw = +(Math.abs(args.width * scaleX)).toFixed(2), nh = +(Math.abs(args.height * scaleY)).toFixed(2);
+      const nextAngle = (args.angle || 0) + rotate;
+      return { shape, args: { ...args, x: +(ncx - nw / 2).toFixed(2), y: +(ncy - nh / 2).toFixed(2), width: nw, height: nh,
+        ...(args.radius != null && { radius: +(args.radius * sizeScale).toFixed(2) }), ...(nextAngle && { angle: nextAngle }) } };
+    }
+    if (shape === 'arc') {
+      const [ncx, ncy] = pt([args.cx, args.cy]);
+      return { shape: 'arc', args: { ...args, cx: ncx, cy: ncy, rx: Math.max(0.5, +(Math.abs(args.rx * scaleX)).toFixed(2)),
+        ry: Math.max(0.5, +(Math.abs((args.ry ?? args.rx) * scaleY)).toFixed(2)), angle: (args.angle || 0) + rotate } };
+    }
+    const { cx, cy, rx, ry } = args;
+    const [ncx, ncy] = pt([cx, cy]);
+    const nextAngle = (args.angle || 0) + rotate;
+    return { shape: 'ellipse', args: { cx: ncx, cy: ncy, rx: Math.max(0.5, +(Math.abs(rx * scaleX)).toFixed(2)),
+      ry: Math.max(0.5, +(Math.abs(ry * scaleY)).toFixed(2)), ...(nextAngle && { angle: nextAngle }) } };
+  };
+  return ops.map((op) => {
+    if (op.type === 'stroke') return { ...op, brush: scaleBrush(op.brush), strokes: op.strokes.map((s) => s.map(pt)) };
+    if (op.type === 'shape') return { ...op, ...mapShape(op.shape, op.args), brush: scaleBrush(op.brush) };
+    if (op.type === 'fill') { const [nx, ny] = pt([op.x, op.y]); return { ...op, x: Math.round(nx), y: Math.round(ny) }; }
+    if (op.type === 'erase') return { ...op, brush: scaleBrush(op.brush), ...(op.shape ? mapShape(op.shape, op.args) : {}), ...(op.strokes ? { strokes: op.strokes.map((s) => s.map(pt)) } : {}) };
+    if (op.type === 'gradient') {
+      const next = { ...op };
+      if (op.type === 'gradient' && op.gradientType === 'radial') {
+        const [ncx, ncy] = pt([op.cx, op.cy]);
+        Object.assign(next, { cx: ncx, cy: ncy, r: +(op.r * sizeScale).toFixed(2), r0: +((op.r0 || 0) * sizeScale).toFixed(2) });
+      } else {
+        const [nx0, ny0] = pt([op.x0, op.y0]), [nx1, ny1] = pt([op.x1, op.y1]);
+        Object.assign(next, { x0: nx0, y0: ny0, x1: nx1, y1: ny1 });
+      }
+      if (op.shape) { const ms = mapShape(op.shape, op.shapeArgs); next.shape = ms.shape; next.shapeArgs = ms.args; }
+      return next;
+    }
+    if (op.type === 'text') {
+      const [nx, ny] = pt([op.x, op.y]);
+      return { ...op, x: nx, y: ny, size: Math.max(5, +(op.size * sizeScale).toFixed(2)), angle: (op.angle || 0) + rotate,
+        ...(op.outlineWidth > 0 && { outlineWidth: +(op.outlineWidth * sizeScale).toFixed(2) }) };
+    }
+    if (op.type === 'effect') {
+      return { ...op, size: +(op.size * sizeScale).toFixed(2), blur: +((op.blur || 0) * sizeScale).toFixed(2),
+        dx: +((op.dx || 0) * scaleX).toFixed(2), dy: +((op.dy || 0) * scaleY).toFixed(2) };
+    }
+    return op;
+  });
 }
