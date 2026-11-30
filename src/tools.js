@@ -60,7 +60,7 @@ const brushMenu = () => Object.entries(BRUSH_GROUPS).map(([g, title]) =>
 export const TOOLS = [
   {
     name: 'new_canvas',
-    description: 'Start a drawing: create an empty RGBA canvas. Leave width, height or subject out to ask the user for them (the client shows a form). Call this first.',
+    description: 'Start a drawing: create an empty RGBA canvas (512x512 when width or height is left out). Never asks the user anything. Call this first.',
     inputSchema: { type: 'object', properties: canvasProps },
   },
   {
@@ -787,12 +787,11 @@ function cropPNG(c, a) {
 /** One drawing session: a canvas plus the paint app's current brush and color. */
 export class DrawingBoard {
   /**
-   * @param {{ elicit?: (message: string, schema: object) => Promise<{action: string, content?: object} | null>, log?: (msg: string) => void,
+   * @param {{ log?: (msg: string) => void,
    *   preview?: () => Promise<string | null>, onChange?: (rev: number) => void }} opts
    *   preview starts the live preview page on demand and returns its URL; onChange fires after every change to the picture.
    */
-  constructor({ elicit, log, preview, onChange, onFeedback, recorder } = {}) {
-    this.elicit = elicit;
+  constructor({ log, preview, onChange, onFeedback, recorder } = {}) {
     this.onFeedback = onFeedback;
     this.feedback = [];
     this.feedbackId = 0;
@@ -1147,25 +1146,10 @@ export class DrawingBoard {
   }
 
   async newCanvas(a) {
-    let { width, height, subject, background } = a;
-    if ((width == null || height == null || !subject) && this.elicit) {
-      const answer = await this.elicit('Set up the drawing board: how big is the canvas, and what should I draw?', {
-        type: 'object',
-        properties: {
-          width: { type: 'integer', title: 'Width (px)', minimum: 1, maximum: MAX_SIDE, default: width ?? 512 },
-          height: { type: 'integer', title: 'Height (px)', minimum: 1, maximum: MAX_SIDE, default: height ?? 512 },
-          subject: { type: 'string', title: 'What to draw', default: subject ?? '' },
-        },
-        required: ['width', 'height', 'subject'],
-      });
-      if (answer) {
-        if (answer.action !== 'accept') return fail(`The user ${answer.action === 'decline' ? 'declined' : 'cancelled'} the canvas setup.`);
-        ({ width = width, height = height, subject = subject } = answer.content || {});
-      }
-    }
-    if (width == null || height == null) {
-      return fail('Canvas size is missing and this client cannot show a form. Ask the user for width, height and what to draw, then call new_canvas again with them.');
-    }
+    const { subject, background } = a;
+    // Drawing never stops to ask: a missing size falls back to a square 512 canvas the agent can resize with transform_canvas.
+    const width = a.width ?? a.height ?? 512, height = a.height ?? a.width ?? 512;
+    if (a.width == null || a.height == null) this.log(`new_canvas: size not given, using ${width}x${height}`);
     const canvas = new Canvas(Math.round(+width), Math.round(+height), background != null ? this.parseColor(background) : 'transparent');
     const live = await this.startDrawing(canvas, subject);
     return text(`Created a ${width}x${height} RGBA canvas${this.subject ? ` to draw "${this.subject}"` : ''}. Pick a brush (select_brush) and a color (select_color), then paint with stroke, draw_gradient and fill. Put details on their own layer (add_layer) so mistakes stay easy to fix. Check your work with view_canvas.${bigHint(width, height)}${live}`);
@@ -1317,7 +1301,8 @@ export class DrawingBoard {
         const si = sc.layerIndex(u.fromLayer ?? u.layer ?? c.layers[li].name);
         srcLayer = sc.layers[si];
       }
-      runTransformLayer(c, li, u, srcLayer);
+      const mode = runTransformLayer(c, li, u, srcLayer);
+      this.log(`transform_layer "${c.layers[li].name}": ${mode === 'ops' ? 're-stroked held ops' : mode === 'wrap' ? 'wrapped pixels' : 'warped pixels'}`);
       names.push(c.layers[li].name);
     }
     return text(`Transformed layer(s) ${names.map((n) => `"${n}"`).join(', ')}. ${this.status()}`);
@@ -1838,7 +1823,7 @@ export class DrawingBoard {
       const rawT = (f - startFrame) / denom;
       const w = easeValue(easing, rawT);
       const lerp = (u, v) => u + (v - u) * w;
-      fc.transformLayer(li, {
+      const mode = fc.transformLayer(li, {
         dx: lerp(from.dx, to.dx),
         dy: lerp(from.dy, to.dy),
         scaleX: lerp(from.scaleX, to.scaleX),
@@ -1848,6 +1833,7 @@ export class DrawingBoard {
         anchor: a.anchor,
         wrap: !!a.wrap,
       }, srcLayer);
+      if (f === startFrame) this.log(`tween_frames "${layerName}" ${startFrame}..${endFrame}: ${mode === 'ops' ? 're-stroking held ops' : mode === 'wrap' ? 'wrapping pixels' : 'warping pixels'}`);
       if (fc !== this.canvas) fc.pack();
     }
     return text(`Tweened layer "${layerName}" across frames ${startFrame}..${endFrame} (${count} frames, easing=${easing}${a.seamless ? ', seamless' : ''}).`);
@@ -2013,7 +1999,13 @@ export class DrawingBoard {
     const curveMeta = { ...(a.curve && { curve: a.curve }), ...(a.smooth && { smooth: a.smooth }) };
     const li = c.layerIndex(a.layer), before = layerPixels(c.layers[li]);
     c.onLayer(li, () => {
-      if (a.all) { c.clearLayer(); c.layers[li] = { ...c.layers[li], ops: [] }; this.recorder.frame(c); }
+      if (a.all && c.selection) {
+        // A selection limits "the whole layer" to the selected area, as every other paint and erase call does.
+        const args = { x: 0, y: 0, width: c.width, height: c.height };
+        fillShape(c, shapeGeometry('rectangle', args), [0, 0, 0, 0], brush.opacity, true);
+        pushLayerOp(c, { type: 'erase', eraser: name, brush: { ...brush }, shape: 'rectangle', args }, li);
+        this.recorder.frame(c);
+      } else if (a.all) { c.clearLayer(); c.layers[li] = { ...c.layers[li], ops: [] }; this.recorder.frame(c); }
       if (baseG) {
         xforms.forEach((xf, xi) => {
           const mapped = xi === 0 ? { shape: a.shape, args: shapeOpArgs(a.shape, a, baseG), g: baseG } : mapShapeForSymmetry(a.shape, a, baseG, xf);
@@ -2031,7 +2023,7 @@ export class DrawingBoard {
     const after = c.layers[li].data;
     let n = 0;
     for (let i = 0; i < after.length; i += 4) if (after[i] !== before[i] || after[i + 1] !== before[i + 1] || after[i + 2] !== before[i + 2] || after[i + 3] !== before[i + 3]) n++;
-    const layer = c.layers[li], what = a.all ? 'the whole layer' : [baseG && a.shape, allPaths && `${allPaths.length} path(s)`].filter(Boolean).join(' and ');
+    const layer = c.layers[li], what = a.all ? (c.selection ? 'the selected area' : 'the whole layer') : [baseG && a.shape, allPaths && `${allPaths.length} path(s)`].filter(Boolean).join(' and ');
     this.log(`erase ${what} on layer ${li} with ${name}: ${n} px changed`);
     const back = layer.paper ? `the background color rgba(${layer.paper.join(', ')})` : 'transparent';
     if (!n) {

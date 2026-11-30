@@ -65,17 +65,7 @@ function animatePrompt({ subject, width, height, frames, fps } = {}) {
 }
 
 export function startServer({ input = process.stdin, output = process.stdout, log = (m) => process.stderr.write(`[drawing-mcp] ${m}\n`) } = {}) {
-  let clientCaps = {};
-  let nextId = 1;
-  const pending = new Map();
   const send = (msg) => output.write(JSON.stringify(msg) + '\n');
-
-  /** Send a request to the client and wait for its response. */
-  const request = (method, params) => new Promise((resolve, reject) => {
-    const id = `srv-${nextId++}`;
-    pending.set(id, { resolve, reject });
-    send({ jsonrpc: '2.0', id, method, params });
-  });
 
   // Live preview page, started on the first new_canvas. DRAWING_MCP_PREVIEW=0 turns it off; DRAWING_MCP_PREVIEW_PORT pins the port.
   let preview = null;
@@ -89,11 +79,6 @@ export function startServer({ input = process.stdin, output = process.stdout, lo
     },
     onChange: () => { preview?.then((p) => p.notify(), () => {}); },
     onFeedback: () => { preview?.then((p) => p.notifyFeedback(), () => {}); },
-    elicit: async (message, requestedSchema) => {
-      if (!clientCaps.elicitation) return null; // client has no form UI: the agent must ask the user
-      log('asking the user for canvas setup via elicitation');
-      return request('elicitation/create', { message, requestedSchema });
-    },
   });
   if (!previewOff && Number(process.env.DRAWING_MCP_PREVIEW_PORT) > 0) {
     board.preview().then((url) => { board.previewUrl = url; }, () => {});
@@ -103,9 +88,8 @@ export function startServer({ input = process.stdin, output = process.stdout, lo
     const { id, method, params = {} } = msg;
     switch (method) {
       case 'initialize': {
-        clientCaps = params.capabilities || {};
         const v = SUPPORTED.includes(params.protocolVersion) ? params.protocolVersion : SUPPORTED[0];
-        log(`initialize from ${params.clientInfo?.name ?? 'unknown client'} (protocol ${v}, elicitation ${clientCaps.elicitation ? 'yes' : 'no'})`);
+        log(`initialize from ${params.clientInfo?.name ?? 'unknown client'} (protocol ${v})`);
         return { protocolVersion: v, capabilities: { tools: {}, prompts: {} }, serverInfo: SERVER_INFO,
           instructions: 'A Procreate-style brush-first paint app with layered RGBA/vector canvases and frame-by-frame animation. Start with new_canvas, new_animation or load_image. Build reusable color palettes & shading harmonies with manage_palette and sample colors with pick_color (HSL/HSLA supported). Paint organically with 25 brushes, Apple Pencil-style [x, y, pressure] strokes, smooth/closed Catmull-Rom & Bezier curves, set_symmetry Drawing Assist, set_selection masks, draw_gradient, reference-layer fill (ColorDrop), 17 blend modes, alphaLock, clipToBelow, move_layer, duplicate_layer, adjust_layer (HSL/blur/noise), layer_effect, global Unicode draw_text, transform_canvas, undo/redo, batch, and tween_frames. Inspect with view_canvas (crop, grid, guides, onionSkin, sheet) and export PNG (save_canvas), scalable vector/animated SVG (save_svg), WebP/APNG (save_animation), MP4 (save_video), or timelapse GIF (save_timelapse).' };
       }
@@ -133,11 +117,7 @@ export function startServer({ input = process.stdin, output = process.stdout, lo
       log('received invalid JSON');
       return send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
     }
-    if (msg.method === undefined && msg.id !== undefined) { // response to our request
-      const p = pending.get(msg.id);
-      if (p) { pending.delete(msg.id); msg.error ? p.reject(new Error(msg.error.message)) : p.resolve(msg.result); }
-      return;
-    }
+    if (msg.method === undefined) return; // a response: this server never sends requests
     try {
       const result = await handle(msg);
       if (msg.id !== undefined && msg.id !== null) send({ jsonrpc: '2.0', id: msg.id, result });

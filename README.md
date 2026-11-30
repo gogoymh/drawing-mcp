@@ -156,7 +156,7 @@ flowchart LR
     S -- "PNG · SVG · WebP · APNG · GIF · 2K MP4" --> O["Finished Artwork"]
 ```
 
-1. **Set the stage.** `new_canvas` opens an MCP elicitation form if **width, height, or subject** is missing.
+1. **Set the stage.** `new_canvas` never stops to ask: leave out the size and it opens a 512×512 canvas.
 2. **Watch live.** `new_canvas` returns a local browser URL (`http://127.0.0.1:<port>/`) showing every stroke over SSE, the layer stack, active brush, and live `/canvas.svg`.
 3. **Paint in layers.** Background, rough forms, details, and lighting — with 25 brushes, pressure curves, symmetry guides, alpha lock, clipping masks, and 17 blend modes.
 4. **Critique &amp; refine.** `view_canvas` returns a PNG (with optional `crop`, `grid`, `guides`, `onionSkin`, or `sheet`) so the agent inspects its own work and refines with `erase`, `adjust_layer`, `undo` / `redo`.
