@@ -130,7 +130,7 @@ Every artwork below was **painted directly by an agent through `drawing-mcp` too
 <!-- anime:start -->
 <table align="center">
 <tr>
-<th align="center">Gemini 4 Neon (High) · Antigravity</th>
+<th align="center">Gemini 4 Neon · Antigravity</th>
 <th align="center">Claude Opus 5.5 · Claude Code</th>
 </tr>
 <tr>
