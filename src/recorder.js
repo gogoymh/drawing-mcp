@@ -120,7 +120,7 @@ export function timelapseGIF(width, height, frames, { maxFrames = 150, duration 
 
 /**
  * Tile several timelapses into one GIF grid that plays in sync: every tile starts blank and finishes on the same frame.
- * @param {Array<{ width: number, height: number, frames: Array<() => ArrayLike<number>>, query?: string, score?: number | null }>} clips RGBA getters per tile, oldest first
+ * @param {Array<{ width: number, height: number, frames: Array<() => ArrayLike<number>>, query?: string }>} clips RGBA getters per tile, oldest first
  * @param {{ cols?: number, cell?: number, gap?: number, steps?: number, duration?: number, hold?: number, background?: number[] }} [opts]
  *   cell: tile side in px; gap: border between and around tiles; steps: frames in the shared timeline
  */

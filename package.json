@@ -1,16 +1,46 @@
 {
   "name": "drawing-mcp",
   "version": "0.1.0",
-  "description": "A paint app for AI agents over MCP: pick a brush and a color, draw on an RGBA canvas.",
+  "description": "A Procreate-inspired paint studio for AI agents over MCP — 25 brushes, RGBA layers, pressure, symmetry, live preview, SVG export, animation & global typography with zero dependencies.",
   "type": "module",
-  "bin": { "drawing-mcp": "src/server.js" },
+  "bin": {
+    "drawing-mcp": "src/server.js"
+  },
   "main": "src/server.js",
-  "files": ["src"],
-  "engines": { "node": ">=18" },
+  "files": [
+    "src",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "start": "node src/server.js",
     "test": "node --test test/*.test.js"
   },
-  "repository": { "type": "git", "url": "git+ssh://git@github.com/gogoymh/drawing-mcp.git" },
-  "license": "MIT"
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "ai-agents",
+    "drawing",
+    "painting",
+    "canvas",
+    "procreate",
+    "svg",
+    "animation",
+    "claude",
+    "pixel-art",
+    "zero-dependencies"
+  ],
+  "author": "gogoymh",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gogoymh/drawing-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/gogoymh/drawing-mcp/issues"
+  },
+  "homepage": "https://github.com/gogoymh/drawing-mcp#readme"
 }

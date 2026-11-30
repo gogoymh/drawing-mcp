@@ -72,8 +72,8 @@ test('tiles: committed examples/timelapse.gif animates the 3x3 grid to the 9 exa
     const firstLines = readCaption(gif.frames[0].rgb, gif.width, ox, oy + cell, cell, captionHeight);
     const lastLines = readCaption(gif.frames.at(-1).rgb, gif.width, ox, oy + cell, cell, captionHeight);
     assert.deepEqual(firstLines, lastLines, `tile ${i} caption is shown from the first frame`);
-    assert.equal(firstLines.slice(0, -1).filter(Boolean).join(' '), entry.query, `tile ${i} query`);
-    assert.equal(firstLines.at(-1), `${entry.score}/10`, `tile ${i} score`);
+    assert.equal(firstLines.filter(Boolean).join(' '), entry.query, `tile ${i} query`);
+    assert.ok(!firstLines.some((l) => /\/\d+|Unscored/.test(l)), `tile ${i} hides score`);
   });
 });
 
@@ -103,8 +103,8 @@ test('tiles: bench/examples.js tiles a bench run into timelapse.gif and links it
     meta.examples.forEach((entry, i) => {
       const ox = gap + (i % 3) * (cell + gap), oy = gap + Math.floor(i / 3) * (rowHeight + gap);
       const lines = readCaption(gif.frames[0].rgb, gif.width, ox, oy + cell, cell, captionHeight);
-      assert.equal(lines.slice(0, -1).filter(Boolean).join(' '), entry.query);
-      assert.equal(lines.at(-1), entry.score != null ? `${entry.score}/10` : 'Unscored');
+      assert.equal(lines.filter(Boolean).join(' '), entry.query);
+      assert.ok(!lines.some((l) => /\/\d+|Unscored/.test(l)));
     });
     assert.match(readFileSync(readme, 'utf8'), /<img src="examples\/timelapse\.gif"/);
   } finally { rmSync(tmp, { recursive: true, force: true }); }

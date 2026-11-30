@@ -55,14 +55,15 @@ test('hard: one bench/examples.js call rebuilds pictures, per-picture timelapses
       const ox = gap + (t % 3) * (CELL + gap), oy = gap + Math.floor(t / 3) * (rowHeight + gap);
       assert.ok(at(ox, oy + CELL - 2) < 200, `tile ${t} keeps the thin line: ${at(ox, oy + CELL - 2)}`);
       const lines = readCaption(gif.frames[0].rgb, gif.width, ox, oy + CELL, CELL, captionHeight);
-      assert.deepEqual(lines.slice(0, -1).filter(Boolean), wrapCaption(meta.examples[t].query, captionLayout(CELL).columns));
-      assert.equal(lines.at(-1), `${meta.examples[t].score}/10`);
+      assert.deepEqual(lines.filter(Boolean), wrapCaption(meta.examples[t].query, captionLayout(CELL).columns));
+      assert.ok(!lines.some((l) => /\/\d+|Unscored/.test(l)));
     }
     assert.equal(decodePNG(readFileSync(join(out, meta.examples[0].image))).width, SIDE);
     const md = readFileSync(readme, 'utf8');
     assert.ok(md.includes('keep') && !md.includes('old') && md.endsWith('<!-- hard:end -->\ntail\n'), 'only the hard block changes');
     assert.match(md, /<img src="examples\/hard\/timelapse\.gif"/);
     assert.match(md, /\| \| \| \|\n\|:---:\|:---:\|:---:\|/);
-    assert.match(md, /width="240" alt="a hard scene number 0"><br>\*"a hard scene number 0"\*<br>7\/10 · <a href="examples\/hard\/01-a-hard-scene-number-0\.gif">timelapse<\/a>/);
+    assert.match(md, /width="240" alt="a hard scene number 0"><br>\*"a hard scene number 0"\*<br><a href="examples\/hard\/01-a-hard-scene-number-0\.gif">timelapse<\/a>/);
+    assert.doesNotMatch(md, /\d+\/10/);
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 });

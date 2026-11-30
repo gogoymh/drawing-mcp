@@ -56,7 +56,7 @@ export function buildTimelapse(runDir, runs, examples, outPath, { max = 9, ...op
   const clips = picked.map(({ i, files }) => {
     const dir = join(runDir, runs[i].dir, 'frames'), last = decodePNG(readFileSync(join(dir, files[files.length - 1])));
     return {
-      width: last.width, height: last.height, query: examples[i].query, score: examples[i].score,
+      width: last.width, height: last.height, query: examples[i].query,
       frames: files.map((f) => () => decodePNG(readFileSync(join(dir, f))).data),
     };
   });
@@ -66,10 +66,10 @@ export function buildTimelapse(runDir, runs, examples, outPath, { max = 9, ...op
   return { image: basename(outPath), cell: opts.cell ?? 256, images: picked.map(({ i }) => examples[i].image) };
 }
 
-/** Markdown table: `cols` examples per row, query (and score, and a timelapse link) under each picture. */
+/** Markdown table: `cols` examples per row, query (and a timelapse link) under each picture. */
 export function examplesMarkdown(examples, imgBase, timelapse, { cols = 2, width = 256 } = {}) {
   const cell = (e) => `<img src="${imgBase}/${e.image}" width="${width}" alt="${e.query.replace(/"/g, '&quot;')}"><br>*"${e.query}"*`
-    + `${e.score != null || e.timelapse ? '<br>' : ''}${e.score != null ? `${e.score}/10` : ''}${e.score != null && e.timelapse ? ' · ' : ''}${e.timelapse ? `<a href="${imgBase}/${e.timelapse}">timelapse</a>` : ''}`;
+    + `${e.timelapse ? `<br><a href="${imgBase}/${e.timelapse}">timelapse</a>` : ''}`;
   const rows = [];
   for (let i = 0; i < examples.length; i += cols) {
     const row = examples.slice(i, i + cols).map(cell);

@@ -30,7 +30,7 @@ test('hard: timelapse.gif plays all 9 pictures on a 3x3 grid in sync and ends on
     const firstLines = readCaption(gif.frames[0].rgb, gif.width, ox, oy + cell, cell, captionHeight);
     const lastLines = readCaption(gif.frames.at(-1).rgb, gif.width, ox, oy + cell, cell, captionHeight);
     assert.deepEqual(firstLines, lastLines, `tile ${i} caption is shown from the first frame`);
-    assert.equal(firstLines.slice(0, -1).filter(Boolean).join(' '), entry.query, `tile ${i} query`);
-    assert.equal(firstLines.at(-1), `${entry.score}/10`, `tile ${i} score`);
+    assert.equal(firstLines.filter(Boolean).join(' '), entry.query, `tile ${i} query`);
+    assert.ok(!firstLines.some((l) => /\/\d+|Unscored/.test(l)), `tile ${i} hides score`);
   });
 });

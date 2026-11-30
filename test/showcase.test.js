@@ -37,4 +37,10 @@ test('README hero timelapse appears directly under the title and embeds pure-vec
   for (const sample of ['direction="auto"', 'Café naïve', '한국어 안녕', '日本語', '你好世界', 'مرحبا بالعالم', 'नमस्ते', 'สวัสดี', 'Привет', 'Γειά']) {
     assert.ok(globalSvg.includes(sample), `global-typography.svg includes ${sample}`);
   }
+
+  assert.ok(existsSync(join(ROOT, 'LICENSE')), 'root LICENSE file exists');
+  assert.match(readFileSync(join(ROOT, 'LICENSE'), 'utf8'), /MIT License/);
+  assert.match(md, /## License[\s\S]*MIT License.*\(LICENSE\)/, 'README declares MIT License');
+  assert.match(md, /### 2\. Animated Stickers[\s\S]*Prompts used[\s\S]*Red Fox/, 'README highlights prompts for Animated Stickers');
+  assert.match(md, /### 3\. Animated Short[\s\S]*Prompt used[\s\S]*sky lanterns/, 'README highlights prompt for Animated Short');
 });

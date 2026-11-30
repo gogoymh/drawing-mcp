@@ -38,7 +38,6 @@ const byBits = new Map(Object.entries(glyphs).map(([ch, rows]) => [rows.join(','
 
 export const CAPTION_BG = [242, 245, 248, 255];
 export const QUERY_COLOR = [24, 32, 40, 255];
-export const SCORE_COLOR = [32, 72, 112, 255];
 
 /** Font scale, margins, character columns and line height for a tile of `width` px. */
 export function captionLayout(width) {
@@ -87,22 +86,17 @@ function drawLine(pixels, width, line, left, top, scale, color) {
   }
 }
 
-/** Build the static caption strips once. All tiles share a height so the artwork and scores line up. */
+/** Build the static caption strips once. All tiles share a height so the artwork rows line up. */
 export function tileCaptions(clips, width) {
   const { scale, inset, columns, lineHeight } = captionLayout(width);
-  const labels = clips.map(({ query, score }) => query == null ? null : {
-    query: wrapCaption(query, columns),
-    score: wrapCaption(Number.isFinite(score) ? `${score}/10` : 'Unscored', columns),
-  });
-  const maxLines = Math.max(0, ...labels.map((label) => label ? label.query.length + label.score.length : 0));
+  const labels = clips.map(({ query }) => query == null ? null : wrapCaption(query, columns));
+  const maxLines = Math.max(0, ...labels.map((lines) => lines ? lines.length : 0));
   const height = maxLines ? 2 * inset + maxLines * lineHeight : 0;
-  const strips = labels.map((label) => {
-    if (!label) return null;
+  const strips = labels.map((lines) => {
+    if (!lines || !height) return null;
     const strip = new Uint8ClampedArray(width * height * 4);
     for (let p = 0; p < strip.length; p += 4) strip.set(CAPTION_BG, p);
-    label.query.forEach((line, i) => drawLine(strip, width, line, inset, inset + i * lineHeight, scale, QUERY_COLOR));
-    const scoreTop = height - inset - label.score.length * lineHeight;
-    label.score.forEach((line, i) => drawLine(strip, width, line, inset, scoreTop + i * lineHeight, scale, SCORE_COLOR));
+    lines.forEach((line, i) => drawLine(strip, width, line, inset, inset + i * lineHeight, scale, QUERY_COLOR));
     return strip;
   });
   return { height, strips };
