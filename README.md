@@ -10,7 +10,8 @@
 <sub>Nine 1024×1024 pictures, each painted stroke by stroke by Claude through <code>drawing-mcp</code> · <a href="examples/hard/timelapse.gif">see the prompts</a></sub>
 <!-- hard:end -->
 
-The tools people draw with — brushes that respond to pressure, layers, a palette, symmetry guides, undo — handed to an agent over MCP.<br>It paints one stroke at a time while you watch in the browser, and exports PNG, SVG, stickers or video. **No runtime dependencies.**
+The tools people draw with, handed to an AI agent.<br>
+Watch it paint stroke by stroke, then export PNG, SVG, stickers or video.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-2563eb.svg?style=flat-square)](LICENSE)
 [![Node.js >= 18](https://img.shields.io/badge/Node.js-%E2%89%A5%2018-16a34a?style=flat-square&logo=node.js&logoColor=white)](package.json)
