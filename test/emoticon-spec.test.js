@@ -6,12 +6,12 @@ import { decodeWebPFrame, readAPNG, readWebP } from './webp.js';
 
 const DIR = fileURLToPath(new URL('../examples/emoticon/', import.meta.url));
 const IDS = ['01-cheer', '02-heart', '03-sleepy'];
-const MAX_WEBP_BYTES = 650 * 1024; // KakaoTalk Emoticon Studio per-file WebP limit
+const MAX_WEBP_BYTES = 650 * 1024; // Messaging sticker per-file WebP size budget
 
 const alphaAt = (data, w, x, y) => data[(y * w + x) * 4 + 3];
 
 for (const id of IDS) {
-  test(`examples/emoticon/${id} meets KakaoTalk animated emoticon specs (360x360, transparent RGBA, 24f @ 12fps, <= 650 KB)`, () => {
+  test(`examples/emoticon/${id} meets animated sticker specs (360x360, transparent RGBA, 24f @ 12fps, <= 650 KB)`, () => {
     const webpFile = `${DIR}${id}.webp`;
     const apngFile = `${DIR}${id}.png`;
 
@@ -22,7 +22,7 @@ for (const id of IDS) {
     assert.equal(w.animated, true, `${id}.webp is animated`);
     assert.equal(w.alpha, true, `${id}.webp carries alpha channel`);
     assert.deepEqual([w.width, w.height], [360, 360]);
-    assert.equal(w.frames.length, 24, '24 frames (<= 24 KakaoTalk Studio recommendation)');
+    assert.equal(w.frames.length, 24, '24 frames seamless loop');
     assert.equal(w.totalMs, 2000, '24 frames at 12 fps = 2000 ms');
 
     const wFrame1 = decodeWebPFrame(webpFile, 1);

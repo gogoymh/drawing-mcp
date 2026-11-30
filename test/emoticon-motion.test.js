@@ -30,7 +30,7 @@ for (const id of IDS) {
     const span = Math.max(...frames.slice(1).map((f) => meanDiff(frames[0].data, f.data)));
     assert.ok(span > median * 2, `${id}: clear motion across the loop (${span.toFixed(3)} vs median ${median.toFixed(3)})`);
 
-    // Check transparency around margins, opaque character region, and white KakaoTalk sticker border.
+    // Check transparency around margins, opaque character region, and crisp white sticker border.
     const totalPx = width * height;
     for (let fi = 0; fi < frames.length; fi++) {
       const d = frames[fi].data;

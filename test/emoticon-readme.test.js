@@ -9,7 +9,7 @@ import { readAPNG, readWebP } from './webp.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
-test('README shows the 3 KakaoTalk emoticon samples and scripts/emoticon.js rebuilds into a temp folder', () => {
+test('README shows the 3 animated sticker samples and scripts/emoticon.js rebuilds into a temp folder', () => {
   const md = readFileSync(join(ROOT, 'README.md'), 'utf8');
   const a = md.indexOf('<!-- emoticon:start -->'), b = md.indexOf('<!-- emoticon:end -->');
   assert.ok(a >= 0 && b > a, 'README contains emoticon block');

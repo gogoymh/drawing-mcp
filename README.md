@@ -2,22 +2,30 @@
 
 # 🎨 drawing-mcp
 
-**A paint app for AI agents.** Pick a brush, pick a color, paint on real RGBA layers over MCP — and watch it happen live.
+**A Procreate-inspired paint studio for AI agents.** Pick a brush, mix a color, paint on real RGBA layers with pressure, symmetry, live preview, SVG export, animation & global typography over MCP.
 
-Zero dependencies · Node ≥ 18 · ffmpeg for MP4, img2webp for WebP · Pure JS PNG/APNG/GIF encoders · MIT
+Zero dependencies · Node ≥ 18 · Pure JS PNG / APNG / GIF / SVG encoders · ffmpeg for MP4, img2webp for WebP · MIT
 
 </div>
 
+<!-- hard:start -->
+<p align="center"><img src="examples/hard/timelapse.gif" alt="Timelapse of 9 1024x1024 drawings, each painted stroke by stroke by an agent"></p>
+<p align="center"><sub>Nine 1024×1024 illustrations painted stroke by stroke by Claude through <code>drawing-mcp</code> — brushes, gradients, layers &amp; symmetry only.</sub></p>
+
+<details>
+<summary>View all 9 finished 1024×1024 paintings &amp; individual timelapses</summary>
+
+| | | |
+|:---:|:---:|:---:|
+| <img src="examples/hard/01-a-fox-curled-up-asleep-in-fresh-snow-und.png" width="240" alt="a fox curled up asleep in fresh snow under a pine tree at dusk"><br>*"a fox curled up asleep in fresh snow under a pine tree at dusk"*<br>8/10 · <a href="examples/hard/01-a-fox-curled-up-asleep-in-fresh-snow-und.gif">timelapse</a> | <img src="examples/hard/02-a-rainy-neon-lit-city-street-at-night-wi.png" width="240" alt="a rainy neon-lit city street at night with reflections on wet asphalt"><br>*"a rainy neon-lit city street at night with reflections on wet asphalt"*<br>7/10 · <a href="examples/hard/02-a-rainy-neon-lit-city-street-at-night-wi.gif">timelapse</a> | <img src="examples/hard/03-a-glass-of-water-a-lemon-and-a-copper-ke.png" width="240" alt="a glass of water, a lemon and a copper kettle on a kitchen table in morning light"><br>*"a glass of water, a lemon and a copper kettle on a kitchen table in morning light"*<br>8/10 · <a href="examples/hard/03-a-glass-of-water-a-lemon-and-a-copper-ke.gif">timelapse</a> |
+| <img src="examples/hard/04-an-old-fisherman-with-a-white-beard-and.png" width="240" alt="an old fisherman with a white beard and a yellow raincoat, portrait"><br>*"an old fisherman with a white beard and a yellow raincoat, portrait"*<br>9/10 · <a href="examples/hard/04-an-old-fisherman-with-a-white-beard-and.gif">timelapse</a> | <img src="examples/hard/05-a-hummingbird-hovering-in-front-of-a-red.png" width="240" alt="a hummingbird hovering in front of a red hibiscus flower"><br>*"a hummingbird hovering in front of a red hibiscus flower"*<br>8/10 · <a href="examples/hard/05-a-hummingbird-hovering-in-front-of-a-red.gif">timelapse</a> | <img src="examples/hard/06-a-steam-train-crossing-a-stone-arch-brid.png" width="240" alt="a steam train crossing a stone arch bridge over a mountain gorge"><br>*"a steam train crossing a stone arch bridge over a mountain gorge"*<br>8/10 · <a href="examples/hard/06-a-steam-train-crossing-a-stone-arch-brid.gif">timelapse</a> |
+| <img src="examples/hard/07-a-koi-pond-seen-from-above-with-lily-pad.png" width="240" alt="a koi pond seen from above with lily pads and three koi"><br>*"a koi pond seen from above with lily pads and three koi"*<br>9/10 · <a href="examples/hard/07-a-koi-pond-seen-from-above-with-lily-pad.gif">timelapse</a> | <img src="examples/hard/08-a-hot-air-balloon-festival-over-green-hi.png" width="240" alt="a hot air balloon festival over green hills at sunrise"><br>*"a hot air balloon festival over green hills at sunrise"*<br>9/10 · <a href="examples/hard/08-a-hot-air-balloon-festival-over-green-hi.gif">timelapse</a> | <img src="examples/hard/09-a-cozy-library-with-tall-bookshelves-a-r.png" width="240" alt="a cozy library with tall bookshelves, a reading chair and a fireplace"><br>*"a cozy library with tall bookshelves, a reading chair and a fireplace"*<br>9/10 · <a href="examples/hard/09-a-cozy-library-with-tall-bookshelves-a-r.gif">timelapse</a> |
+
+Rebuild with `node bench/run.js --agent claude --queries bench/queries-hard.json --size 1024 --parallel 5 --judge claude` then `node bench/examples.js bench/results/<run> --out examples/hard --block hard --cell 384 --cols 3 --width 240 --clips`.
+</details>
+<!-- hard:end -->
+
 ---
-
-## How it works
-
-1. **The user sets the stage.** `new_canvas` opens a form (MCP elicitation) asking for **width, height, and what to draw**.
-2. **You watch.** `new_canvas` returns a local preview link. Open it and the picture updates as each stroke lands.
-3. **The agent paints in layers.** Background, shapes, details, highlights — each on its own layer, so a bad detail is erased, hidden, or deleted without touching the rest.
-4. **The agent looks.** `view_canvas` returns a PNG so it can check its work and fix it with `erase` or `undo`.
-5. **You point.** Click a spot or drag a box on the preview and type what's wrong. The agent reads it with `get_feedback`, fixes it, and closes it with `resolve_feedback`. Each closed comment shows a before/after crop of the spot. Not right yet? Reopen it with a one-line reason, and the agent sees every earlier reply and reason so it doesn't repeat the same fix.
-6. **Done.** `save_canvas` writes the flattened PNG.
 
 ## Quick start
 
@@ -33,9 +41,58 @@ Or in any MCP client config:
 
 Then just ask: *"Draw me a cat."* The `draw` prompt walks the agent through it.
 
-## Examples
+## How it works
 
-Ten queries, each painted by Claude through these tools on a 256×256 canvas. The GIF replays the top nine stroke by stroke, in sync, with each query and judge score (1-10) under its tile.
+1. **The user sets the stage.** `new_canvas` opens a form (MCP elicitation) asking for **width, height, and what to draw**.
+2. **You watch.** `new_canvas` returns a local preview link. Open it and the picture updates as each stroke lands (plus live `/canvas.svg`).
+3. **The agent paints in layers.** Background, rough forms, details, lighting — with 25 brushes, pressure curves, symmetry guides, alpha lock, clipping masks, and 17 blend modes.
+4. **The agent looks.** `view_canvas` returns a PNG (with optional `crop`, `grid`, `guides`, `onionSkin`, or `sheet`) so it can critique and refine with `erase`, `adjust_layer`, `undo` / `redo`.
+5. **You point.** Click a spot or drag a box on the preview and leave a comment. The agent reads it with `get_feedback`, fixes it, and closes it with `resolve_feedback` (showing a before/after crop and a Reopen flow).
+6. **Export anywhere.** `save_canvas` (PNG), `save_svg` (layered scalable SVG), `save_animation` (WebP / APNG), `save_video` (H.264 MP4), or `save_timelapse` (GIF).
+
+---
+
+## Showcase
+
+### Scalable Vector SVG & Global Unicode Typography
+
+Both artworks below were painted directly by Claude calling `drawing-mcp` and exported as **pure scalable vector SVGs** (zero embedded raster images) alongside PNGs. `draw_text` uses native system text shaping with a pure-JS vector fallback, supporting every language and script — Latin diacritics, CJK, Arabic/RTL, Devanagari, Thai, Cyrillic, Greek, and Emoji.
+
+<!-- showcase:start -->
+| Native Vector SVG (`save_svg`) | Global Unicode Typography (`draw_text`) |
+|:---:|:---:|
+| <a href="examples/showcase/vector-studio.svg"><img src="examples/showcase/vector-studio.png" width="340" alt="Symmetrical golden luna moth over a blooming lotus exported as pure vector SVG"></a><br>**Moonlit Botanical Moth** · 16 layers · 138 vector paths · 24 gradients · 0 raster<br><a href="examples/showcase/vector-studio.svg">vector-studio.svg</a> · <a href="examples/showcase/vector-studio.png">png</a> | <a href="examples/showcase/global-typography.svg"><img src="examples/showcase/global-typography.png" width="440" alt="Global multilingual art studio poster with Latin, CJK, Arabic RTL, Hindi, Thai, Cyrillic, Greek and Emoji"></a><br>**Draw in Every Language** · Latin, CJK, Arabic RTL, Hindi, Thai, Cyrillic, Greek &amp; Emoji<br><a href="examples/showcase/global-typography.svg">global-typography.svg</a> · <a href="examples/showcase/global-typography.png">png</a> |
+<!-- showcase:end -->
+
+### Animated Stickers: 360×360 transparent WebP & APNG
+
+Three **Cozy Capybara** animated stickers painted through `new_animation`, RGBA layers, smooth brush strokes, and a unified white Euclidean sticker halo (`layer_effect`) so they read cleanly on both light and dark chat themes — ready for Telegram, LINE, Discord, WhatsApp, KakaoTalk, and more (**360×360**, transparent RGBA, **24 frames at 12 fps**, seamless 2 s loop, **WebP ≤ 650 KB**).
+
+<!-- emoticon:start -->
+| | | |
+|:---:|:---:|:---:|
+| <img src="examples/emoticon/01-cheer.webp" width="200" alt="Cozy Capybara cheering joyfully with a bouncing yuzu"><br>**Yay!** · <a href="examples/emoticon/01-cheer.webp">webp</a> · <a href="examples/emoticon/01-cheer.png">apng</a> | <img src="examples/emoticon/02-heart.webp" width="200" alt="Cozy Capybara hugging a pulsing heart"><br>**Love!** · <a href="examples/emoticon/02-heart.webp">webp</a> · <a href="examples/emoticon/02-heart.png">apng</a> | <img src="examples/emoticon/03-sleepy.webp" width="200" alt="Cozy Capybara relaxing in a hot spring with a sleep bubble"><br>**Chill Zzz** · <a href="examples/emoticon/03-sleepy.webp">webp</a> · <a href="examples/emoticon/03-sleepy.png">apng</a> |
+
+<p align="center">360×360 · transparent RGBA · WebP (≤ 650 KB) &amp; APNG · 24 frames · 12 fps · 2 s</p>
+
+Rebuild with `node scripts/emoticon.js` (single sample or 4-loop export: `node scripts/emoticon.js --only cheer --loops 4 --out /tmp/emoticon`).
+<!-- emoticon:end -->
+
+### Reel: 5 seconds, 24 fps, 2K vertical
+
+One `new_animation` of 120 frames at 1440×2560, painted frame by frame through the same tools and saved with `save_video`. Every motion repeats exactly once per loop, so it plays forever without a seam.
+
+<!-- reel:start -->
+<p align="center"><a href="examples/reel/reel.mp4"><img src="examples/reel/preview.gif" width="270" alt="Glowing jellyfish pulsing in the deep sea, a seamless 5-second loop"></a></p>
+<p align="center"><a href="examples/reel/reel.mp4"><b>reel.mp4</b></a> · 1440×2560 · H.264 · 24 fps · 120 frames · 5 s</p>
+
+Rebuild with `node scripts/reel.js` (a quick draft: `node scripts/reel.js --width 360 --out /tmp/reel`).
+<!-- reel:end -->
+
+### More examples (256×256 benchmark gallery)
+
+<details>
+<summary>Expand 10 benchmark queries painted at 256×256 + 3×3 timelapse</summary>
 
 <!-- examples:start -->
 <p align="center"><img src="examples/timelapse.gif" alt="Timelapse of 9 drawings, each painted stroke by stroke by an agent"></p>
@@ -50,47 +107,9 @@ Ten queries, each painted by Claude through these tools on a 256×256 canvas. Th
 <!-- examples:end -->
 
 Rebuild with `node bench/run.js --agent claude --judge claude` then `node bench/examples.js bench/results/<run>` (PNGs, the tiled GIF and this table).
+</details>
 
-### Hard mode: 1024×1024
-
-Nine harder queries, each with several subjects, light or perspective, painted on a 1024×1024 canvas. Click *timelapse* under a picture to watch that one alone.
-
-<!-- hard:start -->
-<p align="center"><img src="examples/hard/timelapse.gif" alt="Timelapse of 9 drawings, each painted stroke by stroke by an agent"></p>
-
-| | | |
-|:---:|:---:|:---:|
-| <img src="examples/hard/01-a-fox-curled-up-asleep-in-fresh-snow-und.png" width="240" alt="a fox curled up asleep in fresh snow under a pine tree at dusk"><br>*"a fox curled up asleep in fresh snow under a pine tree at dusk"*<br>8/10 · <a href="examples/hard/01-a-fox-curled-up-asleep-in-fresh-snow-und.gif">timelapse</a> | <img src="examples/hard/02-a-rainy-neon-lit-city-street-at-night-wi.png" width="240" alt="a rainy neon-lit city street at night with reflections on wet asphalt"><br>*"a rainy neon-lit city street at night with reflections on wet asphalt"*<br>7/10 · <a href="examples/hard/02-a-rainy-neon-lit-city-street-at-night-wi.gif">timelapse</a> | <img src="examples/hard/03-a-glass-of-water-a-lemon-and-a-copper-ke.png" width="240" alt="a glass of water, a lemon and a copper kettle on a kitchen table in morning light"><br>*"a glass of water, a lemon and a copper kettle on a kitchen table in morning light"*<br>8/10 · <a href="examples/hard/03-a-glass-of-water-a-lemon-and-a-copper-ke.gif">timelapse</a> |
-| <img src="examples/hard/04-an-old-fisherman-with-a-white-beard-and.png" width="240" alt="an old fisherman with a white beard and a yellow raincoat, portrait"><br>*"an old fisherman with a white beard and a yellow raincoat, portrait"*<br>9/10 · <a href="examples/hard/04-an-old-fisherman-with-a-white-beard-and.gif">timelapse</a> | <img src="examples/hard/05-a-hummingbird-hovering-in-front-of-a-red.png" width="240" alt="a hummingbird hovering in front of a red hibiscus flower"><br>*"a hummingbird hovering in front of a red hibiscus flower"*<br>8/10 · <a href="examples/hard/05-a-hummingbird-hovering-in-front-of-a-red.gif">timelapse</a> | <img src="examples/hard/06-a-steam-train-crossing-a-stone-arch-brid.png" width="240" alt="a steam train crossing a stone arch bridge over a mountain gorge"><br>*"a steam train crossing a stone arch bridge over a mountain gorge"*<br>8/10 · <a href="examples/hard/06-a-steam-train-crossing-a-stone-arch-brid.gif">timelapse</a> |
-| <img src="examples/hard/07-a-koi-pond-seen-from-above-with-lily-pad.png" width="240" alt="a koi pond seen from above with lily pads and three koi"><br>*"a koi pond seen from above with lily pads and three koi"*<br>9/10 · <a href="examples/hard/07-a-koi-pond-seen-from-above-with-lily-pad.gif">timelapse</a> | <img src="examples/hard/08-a-hot-air-balloon-festival-over-green-hi.png" width="240" alt="a hot air balloon festival over green hills at sunrise"><br>*"a hot air balloon festival over green hills at sunrise"*<br>9/10 · <a href="examples/hard/08-a-hot-air-balloon-festival-over-green-hi.gif">timelapse</a> | <img src="examples/hard/09-a-cozy-library-with-tall-bookshelves-a-r.png" width="240" alt="a cozy library with tall bookshelves, a reading chair and a fireplace"><br>*"a cozy library with tall bookshelves, a reading chair and a fireplace"*<br>9/10 · <a href="examples/hard/09-a-cozy-library-with-tall-bookshelves-a-r.gif">timelapse</a> |
-<!-- hard:end -->
-
-Rebuild with `node bench/run.js --agent claude --queries bench/queries-hard.json --size 1024 --parallel 9 --judge claude` then `node bench/examples.js bench/results/<run> --out examples/hard --block hard --cell 384 --cols 3 --width 240 --clips`.
-
-### Reel: 5 seconds, 24 fps, 2K vertical
-
-One `new_animation` of 120 frames at 1440×2560, painted frame by frame through the same tools and saved with `save_video`. Every motion repeats exactly once per loop, so it plays forever without a seam.
-
-<!-- reel:start -->
-<p align="center"><a href="examples/reel/reel.mp4"><img src="examples/reel/preview.gif" width="270" alt="Glowing jellyfish pulsing in the deep sea, a seamless 5-second loop"></a></p>
-<p align="center"><a href="examples/reel/reel.mp4"><b>reel.mp4</b></a> · 1440×2560 · H.264 · 24 fps · 120 frames · 5 s</p>
-
-Rebuild with `node scripts/reel.js` (a quick draft: `node scripts/reel.js --width 360 --out /tmp/reel`).
-<!-- reel:end -->
-
-### KakaoTalk animated emoticons: 360×360 transparent WebP
-
-Three original **Mochi Cat** animated stickers painted through `new_animation`, RGBA layers and a white sticker halo so they read cleanly on both KakaoTalk's sky-blue and dark-mode chats. Each meets KakaoTalk Emoticon Studio's animated proposal specs: **360×360**, transparent RGBA background, **24 frames at 12 fps** (2 s seamless loop), and **animated WebP ≤ 650 KB** (with a matching pure-JS looping APNG).
-
-<!-- emoticon:start -->
-| | | |
-|:---:|:---:|:---:|
-| <img src="examples/emoticon/01-cheer.webp" width="200" alt="Mochi Cat cheering joyfully"><br>**Cheer!** · <a href="examples/emoticon/01-cheer.webp">webp</a> · <a href="examples/emoticon/01-cheer.png">apng</a> | <img src="examples/emoticon/02-heart.webp" width="200" alt="Mochi Cat hugging a pulsing heart"><br>**Heart!** · <a href="examples/emoticon/02-heart.webp">webp</a> · <a href="examples/emoticon/02-heart.png">apng</a> | <img src="examples/emoticon/03-sleepy.webp" width="200" alt="Mochi Cat nodding off with a sleep bubble"><br>**Sleepy Zzz** · <a href="examples/emoticon/03-sleepy.webp">webp</a> · <a href="examples/emoticon/03-sleepy.png">apng</a> |
-
-<p align="center">360×360 · transparent RGBA · WebP (≤ 650 KB) &amp; APNG · 24 frames · 12 fps · 2 s</p>
-
-Rebuild with `node scripts/emoticon.js` (single sample or 4-loop studio export: `node scripts/emoticon.js --only cheer --loops 4 --out /tmp/emoticon`).
-<!-- emoticon:end -->
+---
 
 ## Brushes
 

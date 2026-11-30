@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Paints three KakaoTalk-spec animated emoticon samples (360x360, transparent RGBA, 24 frames at 12 fps, < 650 KB WebP)
-// through the MCP drawing tools: Mochi Cat ("모찌냥") cheering, hugging a pulsing heart, and nodding off with a sleep bubble.
+// Paints three animated sticker samples (360x360, transparent RGBA, 24 frames at 12 fps, <= 650 KB WebP)
+// through the MCP drawing tools: Cozy Capybara ("Capy") cheering with a bouncing yuzu, hugging a pulsing heart,
+// and relaxing in a hot spring with a sleep bubble.
 //   node scripts/emoticon.js                                   # all 3 samples in examples/emoticon/
 //   node scripts/emoticon.js --only cheer --out /tmp/emoticon  # rebuild one sample into a custom folder
 import { mkdirSync, statSync } from 'node:fs';
@@ -18,26 +19,34 @@ const OUT = resolve(opt('--out', join(ROOT, 'examples/emoticon')));
 const ONLY = opt('--only', '');
 const LOOPS = Number(opt('--loops', 0));
 
-const LINE = [70, 46, 37, 255];
-const CREAM = [255, 247, 234, 255];
-const SHADE = [245, 224, 198, 255];
-const PATCH = [240, 182, 124, 255];
-const PINK = [255, 166, 180, 255];
-const BLUSH = [255, 136, 158, 255];
-const HEART = [255, 77, 109, 255];
-const HEART_HI = [255, 185, 200, 255];
-const GOLD = [255, 212, 71, 255];
-const WHITE = [255, 255, 255, 255];
+// Cozy Capybara illustration palette
+const LINE = '#432818';
+const FUR_TOP = '#ce935a';
+const FUR_BOT = '#a66938';
+const BELLY = '#eed4b4';
+const SNOUT_TOP = '#995c2e';
+const SNOUT_BOT = '#7c4520';
+const EAR_IN = '#dfa080';
+const BLUSH = '#f28482';
+const YUZU_TOP = '#ffc300';
+const YUZU_BOT = '#f77f00';
+const LEAF = '#40916c';
+const HEART_TOP = '#ff6b8b';
+const HEART_BOT = '#d62839';
+const GOLD = '#ffd166';
+const CORAL = '#ff8fab';
+const WATER_TOP = '#90e0ef';
+const WATER_BOT = '#48cae4';
+const WATER_LINE = '#caf0f8';
+const TOWEL = '#fffdf8';
+const TOWEL_SHADE = '#e6ddd0';
+const WHITE = '#ffffff';
 
-const rgba = (c, a = 1) => [c[0], c[1], c[2], Math.round(Math.max(0, Math.min(1, a)) * 255)];
-
-/** Rotate local offset (dx, dy) around (cx, cy) by `ang` radians. */
 function rot(cx, cy, dx, dy, ang) {
   const c = Math.cos(ang), s = Math.sin(ang);
   return [cx + dx * c - dy * s, cy + dx * s + dy * c];
 }
 
-/** Sample a parametric arc around (cx, cy) with radii (rx, ry), rotated by `rotAng`. */
 function arcPts(cx, cy, rx, ry, a0, a1, n = 20, rotAng = 0) {
   return Array.from({ length: n + 1 }, (_, i) => {
     const a = a0 + ((a1 - a0) * i) / n;
@@ -45,12 +54,23 @@ function arcPts(cx, cy, rx, ry, a0, a1, n = 20, rotAng = 0) {
   });
 }
 
-/** Closed tilted ellipse polygon. */
 const ovalPts = (cx, cy, rx, ry, rotAng = 0, n = 32) => arcPts(cx, cy, rx, ry, 0, TAU, n, rotAng);
 
-/** Smooth plump heart polygon centered at (cx, cy) with half-width `r` and tilt `rotAng`. */
+/** Chunky rounded-trapezoid capybara head silhouette centered at (cx, cy). */
+function capyHeadPts(cx, cy, rx, ry, rotAng = 0, n = 36) {
+  return Array.from({ length: n }, (_, i) => {
+    const a = (i / n) * TAU;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    // Slightly flatter crown, fuller lower cheeks (distinctive capybara silhouette!)
+    const widen = sa > 0 ? 1 + 0.08 * sa : 1 - 0.04 * (-sa);
+    const flatTop = sa < 0 ? 0.94 : 1.03;
+    return rot(cx, cy, ca * rx * widen, sa * ry * flatTop, rotAng);
+  });
+}
+
+/** Smooth plump heart polygon centered at (cx, cy). */
 function heartPts(cx, cy, r, rotAng = 0, n = 44) {
-  return Array.from({ length: n + 1 }, (_, i) => {
+  return Array.from({ length: n }, (_, i) => {
     const t = (i / n) * TAU;
     const x = 16 * Math.sin(t) ** 3;
     const y = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
@@ -58,31 +78,7 @@ function heartPts(cx, cy, r, rotAng = 0, n = 44) {
   });
 }
 
-/** Rounded triangle cat ear polygon attached to head center (hx, hy). */
-function earPts(hx, hy, side, rx, ry, headTilt, flop = 0, pad = 0) {
-  const baseAng = side < 0 ? -Math.PI * 0.72 : -Math.PI * 0.28;
-  const spread = 0.28;
-  const a0 = baseAng - spread, a1 = baseAng + spread, mid = baseAng + flop * 0.18;
-  const p0 = rot(hx, hy, Math.cos(a0) * (rx * 0.88), Math.sin(a0) * (ry * 0.88), headTilt);
-  const p2 = rot(hx, hy, Math.cos(a1) * (rx * 0.88), Math.sin(a1) * (ry * 0.88), headTilt);
-  const tipR = 1.36 + pad / Math.max(20, rx);
-  const tip = rot(hx, hy, Math.cos(mid) * (rx * tipR), Math.sin(mid) * (ry * (tipR + 0.06)), headTilt);
-  const pts = [];
-  const steps = 14;
-  for (let i = 0; i <= steps; i++) {
-    const u = i / steps, v = 1 - u;
-    const c1 = [p0[0] * 0.35 + tip[0] * 0.65, p0[1] * 0.35 + tip[1] * 0.65];
-    pts.push([v * v * p0[0] + 2 * v * u * c1[0] + u * u * tip[0], v * v * p0[1] + 2 * v * u * c1[1] + u * u * tip[1]]);
-  }
-  for (let i = 1; i <= steps; i++) {
-    const u = i / steps, v = 1 - u;
-    const c2 = [tip[0] * 0.65 + p2[0] * 0.35, tip[1] * 0.65 + p2[1] * 0.35];
-    pts.push([v * v * tip[0] + 2 * v * u * c2[0] + u * u * p2[0], v * v * tip[1] + 2 * v * u * c2[1] + u * u * p2[1]]);
-  }
-  return pts;
-}
-
-/** Four-pointed sparkle polygon. */
+/** Four-pointed sparkle star polygon. */
 function starPts(cx, cy, r, inner = r * 0.34, rotAng = 0) {
   const pts = [];
   for (let i = 0; i < 8; i++) {
@@ -101,416 +97,382 @@ function createPainter() {
     if (r.isError) throw new Error(`${name}: ${r.content[0].text}`);
     return r.content.at(-1).text;
   };
-  const brush = (b, o = {}) => call('select_brush', { brush: b, ...o });
-  const color = (c) => call('select_color', { color: c });
-  const layer = (l) => call('select_layer', { layer: l });
 
   async function initFrameLayers() {
-    // Background layer acts as the white KakaoTalk sticker border layer.
     await call('set_layer', { name: 'sticker' });
+    await call('add_layer', { name: 'shadow' });
     await call('add_layer', { name: 'body' });
     await call('add_layer', { name: 'face' });
     await call('add_layer', { name: 'fx' });
   }
 
-  /** Fill an enclosed contour with a soft paint wash + brush outline, plus white outer sticker halo on `sticker`. */
-  async function paintRegion(pts, fillCol, targetLayer) {
-    await call('draw_gradient', { type: 'linear', from: fillCol, to: fillCol, shape: 'polygon', points: pts, layer: targetLayer });
-  }
-
-  /** Draw a polygon with a white outer sticker halo on `sticker`, plus fill and cocoa outline on `targetLayer`. */
-  async function stickerPoly(pts, fillCol, { targetLayer = 'body', lineSize = 5.5, halo = 15, outline = true } = {}) {
-    await paintRegion(pts, WHITE, 'sticker');
-    await call('stroke', { points: [...pts, pts[0]], brush: 'pen', size: lineSize + halo, hardness: 0.95, opacity: 1, color: WHITE, layer: 'sticker' });
-
-    await paintRegion(pts, fillCol, targetLayer);
-    if (outline) {
-      await call('stroke', { points: [...pts, pts[0]], brush: 'pen', size: lineSize, hardness: 0.92, opacity: 1, color: LINE, layer: targetLayer });
-    }
-  }
-
-  /** Draw open stroke(s) with a white sticker backing on `sticker` and colored stroke on `targetLayer`. */
-  async function stickerStrokes(strokes, col, { targetLayer = 'fx', size = 5.5, halo = 13, opacity = 1 } = {}) {
-    if (!strokes.length || opacity <= 0.02) return;
-    await layer('sticker');
-    await color(rgba(WHITE, Math.min(1, opacity * 1.15)));
-    await brush('pen', { size: size + halo, hardness: 0.95, opacity: Math.min(1, opacity * 1.15) });
-    await call('stroke', { strokes });
-
-    await layer(targetLayer);
-    await color(rgba(col, opacity));
-    await brush('pen', { size, hardness: 0.92, opacity });
-    await call('stroke', { strokes });
-  }
-
-  /** Draw Mochi Cat's chubby body, tail, ears, head, tabby stripes, and rosy cheeks. */
-  async function drawMochiBase({ bx, by, brx, bry, hx, hy, hrx, hry, tilt = 0, earFlop = 0, tailPts, shadowY = 314, shadowRx = 72, shadowAlpha = 0.2 }) {
-    // Soft translucent ground shadow (keeps alpha smooth for light/dark chatrooms).
+  /** Paint a soft gradient-filled region + smooth closed brush outline. */
+  async function region(pts, fromCol, toCol, targetLayer, { outline = true, lineSize = 5.5, lineColor = LINE } = {}) {
+    let minY = Infinity, maxY = -Infinity;
+    for (const [, y] of pts) { if (y < minY) minY = y; if (y > maxY) maxY = y; }
     await call('draw_gradient', {
-      type: 'radial', cx: bx, cy: shadowY, r: shadowRx,
-      from: rgba([90, 75, 85], shadowAlpha), to: rgba([90, 75, 85], shadowAlpha),
-      shape: 'ellipse', rx: shadowRx, ry: Math.max(8, shadowRx * 0.2), layer: 'sticker',
+      type: 'linear', x0: 0, y0: minY, x1: 0, y1: maxY + 1,
+      from: fromCol, to: toCol ?? fromCol,
+      shape: 'polygon', points: pts, layer: targetLayer,
     });
-
-    // Wagging tail behind body: white sticker halo -> cocoa line -> caramel core.
-    if (tailPts) {
-      await layer('sticker');
-      await color(WHITE);
-      await brush('pen', { size: 34, hardness: 0.95 });
-      await call('stroke', { points: tailPts });
-      await layer('body');
-      await color(LINE);
-      await brush('pen', { size: 22, hardness: 0.92 });
-      await call('stroke', { points: tailPts });
-      await color(PATCH);
-      await brush('pen', { size: 13, hardness: 0.92 });
-      await call('stroke', { points: tailPts });
+    if (outline) {
+      await call('stroke', {
+        points: pts, closed: true, brush: 'pen', size: lineSize, hardness: 0.92,
+        color: lineColor, layer: targetLayer,
+      });
     }
-
-    // Chubby body + feet bumps.
-    const footL = ovalPts(bx - brx * 0.48, by + bry * 0.78, 22, 13, -0.15, 20);
-    const footR = ovalPts(bx + brx * 0.48, by + bry * 0.78, 22, 13, 0.15, 20);
-    await stickerPoly(footL, CREAM);
-    await stickerPoly(footR, CREAM);
-    await stickerPoly(ovalPts(bx, by, brx, bry, tilt * 0.4, 36), CREAM);
-
-    // Soft belly highlight & lower warm shading inside body.
-    await layer('body');
-    await color(SHADE);
-    await brush('brush', { size: 26, hardness: 0.2, opacity: 0.55 });
-    await call('stroke', { points: arcPts(bx, by + bry * 0.12, brx * 0.68, bry * 0.66, 0.35, Math.PI - 0.35, 16, tilt * 0.4) });
-
-    // Ears + pink inner ears.
-    const earL = earPts(hx, hy, -1, hrx, hry, tilt, -earFlop);
-    const earR = earPts(hx, hy, 1, hrx, hry, tilt, earFlop);
-    await stickerPoly(earL, CREAM);
-    await stickerPoly(earR, CREAM);
-    await layer('body');
-    await color(PINK);
-    for (const s of [-1, 1]) {
-      const inner = earPts(hx, hy + 5, s, hrx * 0.78, hry * 0.76, tilt, s * earFlop * 0.8).map(([x, y]) => [hx * 0.22 + x * 0.78, hy * 0.22 + y * 0.78]);
-      await paintRegion(inner, PINK, 'body');
-    }
-
-    // Plump mochi head overlapping body neck seamlessly.
-    const headPoly = ovalPts(hx, hy, hrx, hry, tilt, 40);
-    await stickerPoly(headPoly, CREAM);
-    // Erase neck seam inside head with cream fill so head & torso look smoothly connected.
-    await paintRegion(ovalPts(hx, hy + hry * 0.22, hrx * 0.86, hry * 0.74, tilt, 28), CREAM, 'body');
-    await layer('body');
-
-    // Cute caramel forehead tabby stripes.
-    await color(PATCH);
-    await brush('pen', { size: 7, hardness: 0.85, taper: 0.4 });
-    const stripes = [-0.24, 0, 0.24].map(( dx ) => [
-      rot(hx, hy, dx * hrx, -hry * 0.92, tilt),
-      rot(hx, hy, dx * hrx * 0.92, -hry * 0.7, tilt),
-    ]);
-    await call('stroke', { strokes: stripes });
-
-    // Re-trace top crown arc so tabby stripes sit neatly under the head outline.
-    await color(LINE);
-    await brush('pen', { size: 5.5, hardness: 0.92 });
-    await call('stroke', { points: arcPts(hx, hy, hrx, hry, -Math.PI * 0.72, -Math.PI * 0.28, 16, tilt) });
-
-    // Rosy cheeks + tiny white gloss dots on `face`.
-    await layer('face');
-    const cL = rot(hx, hy, -hrx * 0.56, hry * 0.16, tilt);
-    const cR = rot(hx, hy, hrx * 0.56, hry * 0.16, tilt);
-    await color(BLUSH);
-    await brush('brush', { size: 30, hardness: 0.15, opacity: 0.72 });
-    await call('stroke', { strokes: [[cL], [cR]] });
-    await color(WHITE);
-    await brush('pen', { size: 4.5, hardness: 0.9, opacity: 0.85 });
-    await call('stroke', { strokes: [[[cL[0] - 4, cL[1] - 3]], [[cR[0] + 4, cR[1] - 3]]] });
   }
 
-  return { board, call, brush, color, layer, paintRegion, initFrameLayers, stickerPoly, stickerStrokes, drawMochiBase };
+  /** Paint Capybara's iconic yuzu tangerine + green leaf at (yx, yy). */
+  async function paintYuzu(yx, yy, scale = 1, tilt = 0, targetLayer = 'fx') {
+    const rx = 21 * scale, ry = 17.5 * scale;
+    const pts = ovalPts(yx, yy, rx, ry, tilt, 28);
+    await region(pts, YUZU_TOP, YUZU_BOT, targetLayer, { lineSize: 4.5 });
+    // Specular shine dot
+    const hi = rot(yx, yy, -rx * 0.34, -ry * 0.3, tilt);
+    await call('stroke', { points: [hi], brush: 'pen', size: 6.5 * scale, color: '#fff3b0', opacity: 0.85, layer: targetLayer });
+    // Stem + tilted fresh green leaf
+    const stem0 = rot(yx, yy, 0, -ry * 0.85, tilt);
+    const stem1 = rot(yx, yy, 2 * scale, -ry * 1.18, tilt);
+    await call('stroke', { points: [stem0, stem1], brush: 'pen', size: 3.5 * scale, color: LINE, layer: targetLayer });
+    const leafC = rot(yx, yy, 11 * scale, -ry * 1.06, tilt);
+    const leafPts = ovalPts(leafC[0], leafC[1], 11 * scale, 5.5 * scale, tilt - 0.38, 18);
+    await region(leafPts, '#52b788', LEAF, targetLayer, { lineSize: 3.5 });
+  }
+
+  /** Paint Capybara's core body, head, ears, snout, cheeks, and eyes. */
+  async function paintCapyBase({
+    cx = 180, bodyY = 238, bodyRx = 76, bodyRy = 60, bodyTilt = 0,
+    headX = 180, headY = 152, headRx = 72, headRy = 55, headTilt = 0,
+    earWiggle = 0, eyeMode = 'happy', mouthMode = 'smile', showFeet = true,
+    showShadow = true, shadowScale = 1,
+  }) {
+    // Soft translucent ground shadow
+    if (showShadow) {
+      const shPts = ovalPts(cx, 314, 72 * shadowScale, 15 * shadowScale, 0, 28);
+      await call('draw_gradient', {
+        type: 'linear', from: 'rgba(67, 40, 24, 0.2)', to: 'rgba(67, 40, 24, 0.2)',
+        shape: 'polygon', points: shPts, layer: 'shadow',
+      });
+    }
+
+    // Stubby back feet
+    if (showFeet) {
+      for (const side of [-1, 1]) {
+        const fc = rot(cx, bodyY, side * 36, bodyRy * 0.86, bodyTilt);
+        await region(ovalPts(fc[0], fc[1], 20, 12, bodyTilt + side * 0.1, 20), SNOUT_TOP, SNOUT_BOT, 'body', { lineSize: 5 });
+      }
+    }
+
+    // Plump pear-shaped caramel body
+    const bPts = ovalPts(cx, bodyY, bodyRx, bodyRy, bodyTilt, 36);
+    await region(bPts, FUR_TOP, FUR_BOT, 'body', { lineSize: 6 });
+
+    // Soft cream belly highlight
+    const belC = rot(cx, bodyY, 0, bodyRy * 0.14, bodyTilt);
+    await region(ovalPts(belC[0], belC[1], bodyRx * 0.52, bodyRy * 0.56, bodyTilt, 24), BELLY, '#e4c39e', 'body', { outline: false });
+
+    // Rounded small capybara ears tucked on upper sides of the head
+    for (const side of [-1, 1]) {
+      const ec = rot(headX, headY, side * (headRx * 0.72), -headRy * 0.72, headTilt);
+      const eAng = headTilt + side * (0.38 + earWiggle);
+      await region(ovalPts(ec[0], ec[1], 18, 15, eAng, 22), SNOUT_TOP, SNOUT_BOT, 'body', { lineSize: 5.2 });
+      const ic = rot(ec[0], ec[1], -side * 2, 1.5, eAng);
+      await region(ovalPts(ic[0], ic[1], 9.5, 7.5, eAng, 16), EAR_IN, EAR_IN, 'body', { outline: false });
+    }
+
+    // Capybara chunky head
+    const hPts = capyHeadPts(headX, headY, headRx, headRy, headTilt, 36);
+    await region(hPts, '#d79e64', FUR_BOT, 'face', { lineSize: 6 });
+
+    // Warm lighter forehead highlight
+    const fhC = rot(headX, headY, 0, -headRy * 0.34, headTilt);
+    await region(ovalPts(fhC[0], fhC[1], headRx * 0.48, headRy * 0.24, headTilt, 20), 'rgba(255, 236, 209, 0.32)', 'rgba(255, 236, 209, 0)', 'face', { outline: false });
+
+    // Rosy airbrush cheeks
+    for (const side of [-1, 1]) {
+      const ch = rot(headX, headY, side * 45, 11, headTilt);
+      await call('stroke', { points: [ch], brush: 'airbrush', size: 28, opacity: 0.55, color: BLUSH, layer: 'face' });
+    }
+
+    // Distinctive wide warm-brown capybara snout
+    const snC = rot(headX, headY, 0, 16, headTilt);
+    await region(ovalPts(snC[0], snC[1], 32, 22, headTilt, 28), SNOUT_TOP, SNOUT_BOT, 'face', { lineSize: 4.2 });
+
+    // Nose & cute mouth on snout
+    const noseC = rot(headX, headY, 0, 7.5, headTilt);
+    await region(ovalPts(noseC[0], noseC[1], 11.5, 7, headTilt, 18), LINE, LINE, 'face', { outline: false });
+    // Tiny nostril highlight
+    const nh = rot(noseC[0], noseC[1], -3.5, -1.8, headTilt);
+    await call('stroke', { points: [nh], brush: 'pen', size: 3.2, color: '#9c6644', layer: 'face' });
+
+    if (mouthMode === 'cheer') {
+      // Open excited smile
+      const mC = rot(headX, headY, 0, 23, headTilt);
+      const mPts = [
+        ...arcPts(mC[0], mC[1] - 2, 13, 12, 0.08, Math.PI - 0.08, 12, headTilt),
+        rot(mC[0], mC[1] - 2, -13, 0, headTilt),
+      ];
+      await region(mPts, '#ff758f', '#c9184a', 'face', { lineSize: 3.8 });
+    } else {
+      // Classic gentle capybara Y-smile
+      const mTop = rot(headX, headY, 0, 14.5, headTilt);
+      const mMid = rot(headX, headY, 0, 21.5, headTilt);
+      const mL = rot(headX, headY, -10.5, 25.5, headTilt);
+      const mR = rot(headX, headY, 10.5, 25.5, headTilt);
+      await call('stroke', {
+        strokes: [[mTop, mMid], [mL, rot(headX, headY, -5, 25, headTilt), mMid, rot(headX, headY, 5, 25, headTilt), mR]],
+        smooth: true, brush: 'pen', size: 4, color: LINE, layer: 'face',
+      });
+    }
+
+    // Expressive eyes
+    for (const side of [-1, 1]) {
+      const ex = side * 34, ey = -8;
+      if (eyeMode === 'happy') {
+        const p0 = rot(headX, headY, ex - 10, ey + 3, headTilt);
+        const p1 = rot(headX, headY, ex, ey - 7, headTilt);
+        const p2 = rot(headX, headY, ex + 10, ey + 3, headTilt);
+        await call('stroke', { points: [p0, p1, p2], smooth: true, brush: 'pen', size: 5.2, color: LINE, layer: 'face' });
+      } else if (eyeMode === 'shiny') {
+        const ec = rot(headX, headY, ex, ey, headTilt);
+        await call('stroke', { points: [ec], brush: 'pen', size: 17, color: LINE, layer: 'face' });
+        await call('stroke', { points: [rot(ec[0], ec[1], -3, -3.2, headTilt)], brush: 'pen', size: 5.5, color: WHITE, layer: 'face' });
+        await call('stroke', { points: [rot(ec[0], ec[1], 2.8, 2.8, headTilt)], brush: 'pen', size: 2.8, color: WHITE, layer: 'face' });
+      } else {
+        // Serene horizontal capybara snooze eyes
+        const p0 = rot(headX, headY, ex - 11, ey + 1, headTilt);
+        const p1 = rot(headX, headY, ex, ey + 4.5, headTilt);
+        const p2 = rot(headX, headY, ex + 11, ey + 1, headTilt);
+        await call('stroke', { points: [p0, p1, p2], smooth: true, brush: 'pen', size: 5, color: LINE, layer: 'face' });
+      }
+    }
+
+    return { snC, noseC };
+  }
+
+  /** Generate unified crisp white Euclidean sticker halo behind all artwork (zero clipping on dark or light chats). */
+  async function finishStickerHalo() {
+    await call('layer_effect', {
+      effect: 'outline', layer: 'all', targetLayer: 'sticker', size: 9, color: WHITE,
+    });
+  }
+
+  return { call, initFrameLayers, region, paintYuzu, paintCapyBase, finishStickerHalo };
 }
 
-/** Sample 1: Joyful cheering jump ("신남 / 만세!") */
+// 1) Cheer ("Yay!"): Capybara bouncing joyfully with raised paws, hopping yuzu tangerine & sparkling stars!
 async function paintCheer(p, t) {
-  const { call, brush, color, layer, stickerPoly, stickerStrokes, drawMochiBase } = p;
-  const bounce = Math.sin(TAU * 2 * t); // 2 energetic jumps per 2s loop
-  const lift = Math.max(0, bounce) * 26 - Math.max(0, -bounce) * 7;
-  const stretch = 1 + 0.075 * bounce, squash = 1 - 0.065 * bounce;
-  const sway = Math.sin(TAU * t) * 0.05;
+  const phase = t * TAU;
+  const bounce = Math.abs(Math.sin(phase)); // 2 lively hops per 2s loop
+  const squash = Math.cos(phase * 2);
+  const sway = Math.sin(phase);
+  const hopY = -bounce * 20;
+  const headTilt = sway * 0.08;
+  const bodyRx = 76 - squash * 4;
+  const bodyRy = 60 + squash * 4;
+  const headX = 180 + sway * 7;
+  const headY = 158 + hopY * 1.12;
 
-  const bx = 180 + Math.sin(TAU * t) * 5;
-  const by = 248 - lift;
-  const brx = 68 * squash, bry = 54 * stretch;
-  const hx = bx + Math.sin(TAU * t) * 4;
-  const hy = by - 74 * stretch;
-  const hrx = 84 * squash, hry = 67 * stretch;
-  const earFlop = Math.sin(TAU * 2 * t - 0.65) * 0.8;
-
-  const wag = Math.sin(TAU * 2 * t + 0.4) * 22;
-  const tailPts = Array.from({ length: 12 }, (_, i) => {
-    const u = i / 11;
-    return [bx + brx * 0.72 + u * 34 + Math.sin(u * 2.4) * 6, by + 22 - u * 44 + wag * u];
+  await p.paintCapyBase({
+    cx: 180 + sway * 4,
+    bodyY: 242 + hopY,
+    bodyRx, bodyRy,
+    bodyTilt: sway * 0.04,
+    headX, headY,
+    headRx: 72, headRy: 55,
+    headTilt,
+    earWiggle: bounce * 0.14,
+    eyeMode: 'happy',
+    mouthMode: 'cheer',
+    shadowScale: 1 - bounce * 0.18,
   });
 
-  await drawMochiBase({
-    bx, by, brx, bry, hx, hy, hrx, hry,
-    tilt: sway, earFlop, tailPts,
-    shadowY: 324, shadowRx: 72 - lift * 0.75, shadowAlpha: 0.22 - lift * 0.003,
-  });
-
-  // Cheering raised arms ("만세!") waving joyfully high beside the head without covering the rosy cheeks.
-  const waveL = Math.sin(TAU * 2 * t + 0.3) * 0.24;
-  const waveR = -Math.sin(TAU * 2 * t - 0.2) * 0.24;
-  for (const [side, wv] of [[-1, waveL], [1, waveR]]) {
-    const px = bx + side * (brx * 1.12), py = by - 58 - Math.max(0, bounce) * 6;
-    const ang = side * (-0.52 + wv);
-    const paw = ovalPts(px, py, 18, 28, ang, 24);
-    await stickerPoly(paw, CREAM, { targetLayer: 'body', halo: 13 });
-    await layer('body');
-    await color(PINK);
-    const padCenter = rot(px, py, 0, -6, ang);
-    await brush('pen', { size: 8.5, hardness: 0.85 });
-    await call('stroke', { points: [padCenter] });
-    for (const dx of [-5.5, 0, 5.5]) {
-      const bean = rot(px, py, dx, -15, ang);
-      await brush('pen', { size: 4, hardness: 0.85 });
-      await call('stroke', { points: [bean] });
-    }
+  // Raised waving front paws!
+  for (const side of [-1, 1]) {
+    const wave = Math.sin(phase * 2 + (side > 0 ? 0.5 : 0)) * 0.22;
+    const px = 180 + sway * 5 + side * 78;
+    const py = 198 + hopY - bounce * 10;
+    await p.region(ovalPts(px, py, 20, 14, side * (-0.55 + wave), 22), SNOUT_TOP, SNOUT_BOT, 'fx', { lineSize: 5 });
+    // Tiny paw pads
+    const pad = rot(px, py, side * 2, -2, side * (-0.55 + wave));
+    await p.call('stroke', { points: [pad], brush: 'pen', size: 7, color: EAR_IN, layer: 'fx' });
   }
 
-  // Happy arched `^ ^` eyes + open laughing cat mouth with pink tongue.
-  await layer('face');
-  await color(LINE);
-  await brush('pen', { size: 6, hardness: 0.92, taper: 0.25 });
-  const eyeL = arcPts(hx - 31, hy + 2, 15, 12, Math.PI * 1.12, Math.PI * 1.88, 14, sway);
-  const eyeR = arcPts(hx + 31, hy + 2, 15, 12, Math.PI * 1.12, Math.PI * 1.88, 14, sway);
-  await call('stroke', { strokes: [eyeL, eyeR] });
+  // Bouncing yuzu tangerine on top of head with springy follow-through delay!
+  const yuzuBounce = Math.abs(Math.sin(phase - 0.35));
+  const yTop = rot(headX, headY, 0, -68 - yuzuBounce * 16, headTilt);
+  await p.paintYuzu(yTop[0], yTop[1], 1.05, headTilt * 1.4 + sway * 0.1, 'fx');
 
-  // Open happy mouth + pink tongue + `ω` upper lip.
-  const mx = hx, my = hy + 20;
-  const mouthPts = [
-    ...arcPts(mx, my, 16, 17, 0, Math.PI, 16, sway),
-    rot(mx, my, -16, 0, sway),
+  // Orbiting golden sparkles & celebration accents (kept cleanly inside 24..336 bounds)
+  const stars = [
+    { x: 56, y: 92 + Math.sin(phase) * 9, r: 16 + 4 * Math.sin(phase * 2), col: GOLD, a: phase * 0.5 },
+    { x: 306, y: 102 + Math.cos(phase) * 9, r: 18 + 4 * Math.cos(phase * 2), col: GOLD, a: -phase * 0.5 },
+    { x: 54, y: 244 + Math.cos(phase) * 7, r: 12 + 3 * Math.sin(phase * 2 + 1), col: CORAL, a: phase },
+    { x: 308, y: 238 + Math.sin(phase) * 7, r: 13 + 3 * Math.cos(phase * 2 + 1), col: '#ff9f1c', a: -phase },
   ];
-  await p.paintRegion(mouthPts, [168, 56, 75, 255], 'face');
-  await p.paintRegion(arcPts(mx, my + 8, 11, 8, Math.PI, TAU, 12, sway).concat(arcPts(mx, my + 5, 12, 11, 0.15, Math.PI - 0.15, 12, sway)), PINK, 'face');
-  await color(LINE);
-  await brush('pen', { size: 4.8, hardness: 0.92 });
-  const lipL = arcPts(mx - 8, my - 2, 8, 5, 0, Math.PI, 10, sway);
-  const lipR = arcPts(mx + 8, my - 2, 8, 5, 0, Math.PI, 10, sway);
-  await call('stroke', { strokes: [lipL, lipR, arcPts(mx, my, 16, 17, 0.08, Math.PI - 0.08, 14, sway)] });
+  for (const s of stars) {
+    await p.region(starPts(s.x, s.y, s.r, s.r * 0.36, s.a), s.col, s.col, 'fx', { lineSize: 3.5 });
+  }
 
-  // Celebratory sparkles & floating hearts on `fx` with seamless `sin(PI * u)` lifecycle.
-  const sparkles = [
-    { x0: 50, y0: 108, dy: -26, r: 16, off: 0.05 },
-    { x0: 310, y0: 102, dy: -28, r: 17, off: 0.55 },
-    { x0: 46, y0: 232, dy: -20, r: 13, off: 0.33 },
-  ];
-  for (const sp of sparkles) {
-    const u = (2 * t + sp.off) % 1;
-    const env = Math.sin(Math.PI * u);
-    if (env > 0.12) {
-      const poly = starPts(sp.x0, sp.y0 + sp.dy * u, sp.r * (0.45 + 0.65 * env), sp.r * 0.22 * env, u * 0.7);
-      await stickerPoly(poly, GOLD, { targetLayer: 'fx', lineSize: 3.8, halo: 10 });
-    }
-  }
-  // Popping mini heart above head + joy rays.
-  const hu = (t + 0.25) % 1, henv = Math.sin(Math.PI * hu);
-  if (henv > 0.14) {
-    const hp = heartPts(292 + Math.sin(TAU * hu) * 8, 198 - 34 * hu, 14 * (0.5 + 0.6 * henv), 0.18);
-    await stickerPoly(hp, HEART, { targetLayer: 'fx', lineSize: 3.8, halo: 10 });
-  }
-  const rayPulse = 0.5 + 0.5 * Math.sin(TAU * 2 * t);
-  const rays = [-0.65, 0, 0.65].map((a) => {
-    const base = -Math.PI / 2 + a * 0.52;
-    const r0 = 88 + rayPulse * 4, r1 = r0 + 10 + rayPulse * 5;
-    return [[hx + Math.cos(base) * r0, hy - 4 + Math.sin(base) * r0], [hx + Math.cos(base) * r1, hy - 4 + Math.sin(base) * r1]];
-  });
-  await stickerStrokes(rays, [255, 150, 70], { targetLayer: 'fx', size: 5.5, halo: 11 });
+  await p.finishStickerHalo();
 }
 
-/** Sample 2: Sending Big Pulsing Heart ("사랑해 / 하트 뿅뿅") */
+// 2) Heart ("Love!"): Capybara cuddling a big glossy pulsing heart with floating mini hearts!
 async function paintHeart(p, t) {
-  const { call, brush, color, layer, stickerPoly, drawMochiBase } = p;
-  const sway = Math.sin(TAU * t);
-  const beat = Math.sin(TAU * 2 * t) + 0.3 * Math.sin(TAU * 4 * t); // lub-dub heartbeat
-  const tilt = sway * 0.08;
+  const phase = t * TAU;
+  const sway = Math.sin(phase);
+  // Double-beat pulse (lub-dub)
+  const beat = Math.max(0, Math.sin(phase * 2)) ** 2 * 0.16 + Math.max(0, Math.sin(phase * 2 - 0.7)) ** 2 * 0.08;
+  const bob = Math.cos(phase * 2) * 3.5;
+  const headX = 180 + sway * 6;
+  const headY = 148 + bob;
+  const headTilt = sway * 0.09;
 
-  const bx = 180 + sway * 10, by = 240 + Math.abs(sway) * 3;
-  const brx = 70, bry = 56;
-  const hx = 180 + sway * 15, hy = 154 + Math.cos(TAU * 2 * t) * 3;
-  const hrx = 85, hry = 69;
-  const earFlop = Math.sin(TAU * 2 * t - 0.5) * 0.55;
-
-  const tailPts = Array.from({ length: 12 }, (_, i) => {
-    const u = i / 11;
-    return [bx - brx * 0.74 - u * 30, by + 20 - u * 42 + Math.sin(TAU * t + u * 2) * 14];
+  await p.paintCapyBase({
+    cx: 180 + sway * 3,
+    bodyY: 242 + bob * 0.7,
+    bodyRx: 76, bodyRy: 59,
+    bodyTilt: sway * 0.03,
+    headX, headY,
+    headRx: 72, headRy: 54,
+    headTilt,
+    earWiggle: beat * 0.2,
+    eyeMode: 'shiny',
+    mouthMode: 'smile',
+    shadowScale: 1,
   });
 
-  await drawMochiBase({
-    bx, by, brx, bry, hx, hy, hrx, hry,
-    tilt, earFlop, tailPts,
-    shadowY: 316, shadowRx: 74, shadowAlpha: 0.2,
+  // Perched yuzu gently rocking with head tilt
+  const yPos = rot(headX, headY, 0, -64, headTilt);
+  await p.paintYuzu(yPos[0], yPos[1], 0.98, headTilt * 1.25, 'fx');
+
+  // Big pulsing heart held right against the chest (covers 180, 210!)
+  const hr = 44 * (1 + beat);
+  const hx = 180 + sway * 4, hy = 236 + bob * 0.6;
+  await p.region(heartPts(hx, hy, hr, -sway * 0.07), HEART_TOP, HEART_BOT, 'fx', { lineSize: 5.5 });
+  // Glossy heart highlight arc
+  await p.call('stroke', {
+    points: arcPts(hx - hr * 0.35, hy - hr * 0.2, hr * 0.22, hr * 0.16, Math.PI * 1.05, Math.PI * 1.65, 8, -sway * 0.07),
+    brush: 'pen', size: 6.5, color: '#ffd6e0', opacity: 0.9, layer: 'fx',
   });
 
-  // Big glossy sparkling eyes with twin star highlights!
-  await layer('face');
+  // Cozy paws hugging both sides of the heart
   for (const side of [-1, 1]) {
-    const ex = hx + side * 31, ey = hy + 3;
-    const eyePos = rot(hx, hy, side * 31, 3, tilt);
-    await call('draw_gradient', { type: 'radial', cx: eyePos[0], cy: eyePos[1], r: 13, from: LINE, to: LINE, shape: 'ellipse', rx: 11.5, ry: 13, layer: 'face' });
-    const glintMain = [eyePos[0] - 3.5, eyePos[1] - 4 + Math.sin(TAU * 2 * t) * 1];
-    const glintSub = [eyePos[0] + 4, eyePos[1] + 4.5];
-    await call('stroke', { points: [glintMain], brush: 'pen', size: 9, color: WHITE, layer: 'face' });
-    await call('stroke', { points: [glintSub], brush: 'pen', size: 4.6, color: WHITE, layer: 'face' });
-    void ex; void ey;
+    const px = hx + side * (hr * 0.88);
+    const py = hy + 6;
+    await p.region(ovalPts(px, py, 20, 14, side * 0.25, 20), SNOUT_TOP, SNOUT_BOT, 'fx', { lineSize: 4.8 });
   }
 
-  // Cute `ω` smiling cat mouth & berry nose.
-  const nose = rot(hx, hy, 0, 13, tilt);
-  await call('draw_gradient', { type: 'radial', cx: nose[0], cy: nose[1], r: 5, from: [217, 107, 120, 255], to: [217, 107, 120, 255], shape: 'ellipse', rx: 5, ry: 3.8, layer: 'face' });
-  await color(LINE);
-  await brush('pen', { size: 4.6, hardness: 0.92 });
-  await call('stroke', {
-    strokes: [
-      arcPts(nose[0] - 7, nose[1] + 3, 7, 6, 0.1, Math.PI - 0.05, 10, tilt),
-      arcPts(nose[0] + 7, nose[1] + 3, 7, 6, 0.05, Math.PI - 0.1, 10, tilt),
-    ],
-  });
-
-  // Big pulsing ruby-pink heart held at the chest, plus stubby paws hugging its sides!
-  const hr = 48 * (1 + 0.11 * beat);
-  const hcx = bx + sway * 4, hcy = by - 2 - beat * 3;
-  const bigHeart = heartPts(hcx, hcy, hr, sway * 0.06, 48);
-  await stickerPoly(bigHeart, HEART, { targetLayer: 'fx', lineSize: 5.5, halo: 14 });
-
-  // Soft glossy highlight inside the big heart.
-  await layer('fx');
-  await color(HEART_HI);
-  await brush('pen', { size: 8, hardness: 0.85, taper: 0.5, opacity: 0.9 });
-  await call('stroke', { points: arcPts(hcx - hr * 0.36, hcy - hr * 0.24, hr * 0.22, hr * 0.2, Math.PI * 1.08, Math.PI * 1.72, 10, sway * 0.06) });
-
-  // Two cute cream paws hugging the left and right edges of the big heart!
-  for (const side of [-1, 1]) {
-    const px = hcx + side * (hr * 0.78), py = hcy + 6;
-    await stickerPoly(ovalPts(px, py, 20, 15, side * 0.28, 22), CREAM, { targetLayer: 'fx', lineSize: 5, halo: 10 });
-  }
-
-  // Three floating mini hearts rising around Mochi Cat on seamless conveyor phases.
-  const floaters = [
-    { x: 64, y: 156, dx: -12, dy: -66, r: 17, tilt: -0.22, off: 0.0 },
-    { x: 298, y: 148, dx: 12, dy: -68, r: 18, tilt: 0.24, off: 0.36 },
-    { x: 266, y: 78, dx: 8, dy: -42, r: 14, tilt: 0.14, off: 0.7 },
-  ];
-  for (const fl of floaters) {
-    const u = (t + fl.off) % 1;
+  // Two floating mini hearts drifting seamlessly upward on a conveyor
+  for (let k = 0; k < 2; k++) {
+    const u = (t + k * 0.5) % 1;
     const env = Math.sin(Math.PI * u);
-    if (env > 0.14) {
-      const fx = fl.x + fl.dx * u + Math.sin(TAU * u) * 6;
-      const fy = fl.y + fl.dy * u;
-      const poly = heartPts(fx, fy, fl.r * (0.45 + 0.65 * env), fl.tilt);
-      await stickerPoly(poly, HEART, { targetLayer: 'fx', lineSize: 3.8, halo: 10 });
-    }
+    if (env <= 0.15) continue;
+    const side = k === 0 ? 1 : -1;
+    const fx = 180 + side * (114 + Math.sin(TAU * u) * 8);
+    const fy = 166 - u * 96;
+    const fr = (11 + 8 * env) * env;
+    await p.region(heartPts(fx, fy, fr, side * 0.18 * Math.sin(TAU * u), 28), HEART_TOP, HEART_BOT, 'fx', { lineSize: 3.4 });
   }
+
+  await p.finishStickerHalo();
 }
 
-/** Sample 3: Cozy Sleepy Nodding & Bubble + Zzz ("졸려 / 잘자요") */
+// 3) Sleepy ("Chill Zzz"): Capybara relaxing in a warm hot-spring pool with spa towel, yuzu, sleep bubble & floating Zzz!
 async function paintSleepy(p, t) {
-  const { call, brush, color, layer, stickerPoly, stickerStrokes, drawMochiBase } = p;
-  const breath = Math.cos(TAU * t); // slow peaceful 2-second breath cycle
-  const nod = Math.sin(TAU * t);
+  const phase = t * TAU;
+  const breath = Math.cos(phase); // 1 -> -1 -> 1 deep slow breath
+  const headY = 168 + breath * 4.5;
+  const headTilt = Math.sin(phase) * 0.04;
 
-  // Soft pastel lavender pillow underneath Mochi Cat!
-  const pillow = ovalPts(180, 276, 118, 42, 0, 40);
-  await stickerPoly(pillow, [212, 200, 248, 255], { targetLayer: 'body', lineSize: 5.5, halo: 15 });
-  await layer('body');
-  await color([188, 172, 238, 255]);
-  await brush('brush', { size: 22, hardness: 0.25, opacity: 0.6 });
-  await call('stroke', { points: arcPts(180, 282, 96, 26, 0.2, Math.PI - 0.2, 16) });
+  // Warm glowing hot-spring bath pool at bottom
+  const poolPts = ovalPts(180, 272, 128, 42, 0, 36);
+  await p.region(poolPts, WATER_TOP, WATER_BOT, 'shadow', { lineSize: 5, lineColor: '#0077b6' });
 
-  const bx = 176, by = 236 + breath * 3;
-  const brx = 76 * (1 + 0.035 * breath), bry = 50 * (1 - 0.035 * breath);
-  const hx = 166 + nod * 3, hy = 178 + nod * 7;
-  const hrx = 84, hry = 66;
-  const tilt = -0.06 + nod * 0.045;
-
-  // Curled tail resting cosily on the right side of the cushion.
-  const tailPts = Array.from({ length: 12 }, (_, i) => {
-    const u = i / 11;
-    return [bx + 54 + Math.sin(u * Math.PI) * 28, by + 22 + u * 12 + Math.sin(TAU * t + u) * 3];
+  // Animated concentric water ripples inside the pool
+  const rScale = 0.78 + 0.14 * ((t * 2) % 1);
+  const ripplePts = ovalPts(180, 276, 108 * rScale, 28 * rScale, 0, 32);
+  await p.call('stroke', {
+    points: ripplePts, closed: true, brush: 'pen', size: 3.8, color: WATER_LINE, opacity: 0.75, layer: 'shadow',
   });
 
-  await drawMochiBase({
-    bx, by, brx, bry, hx, hy, hrx, hry,
-    tilt, earFlop: 0.2 + nod * 0.25, tailPts,
-    shadowY: 316, shadowRx: 112, shadowAlpha: 0.18,
+  // Capybara soaking happily in the pool (body partially submerged)
+  const { noseC } = await p.paintCapyBase({
+    cx: 180,
+    bodyY: 244 + breath * 2.5,
+    bodyRx: 78 - breath * 2.5,
+    bodyRy: 48 + breath * 2,
+    headX: 180, headY,
+    headRx: 73, headRy: 54,
+    headTilt,
+    earWiggle: -0.08 + breath * 0.05,
+    eyeMode: 'sleepy',
+    mouthMode: 'smile',
+    showFeet: false,
+    showShadow: false,
   });
 
-  // Front paws tucked together under the chin on the pillow.
-  await stickerPoly(ovalPts(hx - 24, hy + 58, 21, 13, 0.1, 20), CREAM, { targetLayer: 'body', lineSize: 5, halo: 10 });
-  await stickerPoly(ovalPts(hx + 18, hy + 59, 21, 13, -0.1, 20), CREAM, { targetLayer: 'body', lineSize: 5, halo: 10 });
+  // Foreground water wave lapping smoothly over the lower belly
+  const waveY = 278 + Math.sin(phase) * 2.5;
+  const frontWater = [
+    [66, waveY],
+    [118, waveY + 6 + Math.cos(phase) * 2],
+    [180, waveY + 2 - Math.cos(phase) * 2],
+    [242, waveY + 6 + Math.cos(phase) * 2],
+    [294, waveY],
+  ];
+  await p.call('stroke', { points: frontWater, smooth: true, brush: 'pen', size: 6, color: WATER_LINE, opacity: 0.9, layer: 'fx' });
 
-  // Peaceful closed `︶ ︶` sleepy eyes & tiny relaxed `ㅅ` mouth.
-  await layer('face');
-  await color(LINE);
-  await brush('pen', { size: 5.5, hardness: 0.92, taper: 0.25 });
-  const eyeL = arcPts(hx - 30, hy + 4, 15, 8, 0.12, Math.PI - 0.12, 14, tilt);
-  const eyeR = arcPts(hx + 30, hy + 4, 15, 8, 0.12, Math.PI - 0.12, 14, tilt);
-  await call('stroke', { strokes: [eyeL, eyeR] });
+  // Folded spa towel + yuzu balanced right on Capybara's serene head!
+  const tC = rot(180, headY, 0, -54, headTilt);
+  const towelPts = [
+    rot(tC[0], tC[1], -34, -8, headTilt),
+    rot(tC[0], tC[1], 34, -8, headTilt),
+    rot(tC[0], tC[1], 38, 9, headTilt),
+    rot(tC[0], tC[1], -38, 9, headTilt),
+  ];
+  await p.region(towelPts, TOWEL, TOWEL_SHADE, 'fx', { lineSize: 4.5 });
+  const yC = rot(180, headY, 0, -76, headTilt);
+  await p.paintYuzu(yC[0], yC[1], 0.95, headTilt, 'fx');
 
-  const nose = rot(hx, hy, 0, 17, tilt);
-  await call('draw_gradient', { type: 'radial', cx: nose[0], cy: nose[1], r: 5, from: [217, 107, 120, 255], to: [217, 107, 120, 255], shape: 'ellipse', rx: 4.5, ry: 3.4, layer: 'face' });
-  await color(LINE);
-  await brush('pen', { size: 4.4, hardness: 0.92 });
-  await call('stroke', {
-    strokes: [
-      [nose, rot(hx, hy, -6, 24, tilt)],
-      [nose, rot(hx, hy, 6, 24, tilt)],
-    ],
+  // Inflating & deflating translucent sky-blue sleep bubble at the nose
+  const bScale = 0.5 - 0.5 * breath;
+  const br = 12 + 14 * bScale;
+  const bcx = noseC[0] + 15 + br * 0.72, bcy = noseC[1] - 2 - br * 0.3;
+  const bPts = ovalPts(bcx, bcy, br, br * 0.94, 0, 26);
+  await p.region(bPts, 'rgba(202, 240, 248, 0.86)', 'rgba(144, 224, 239, 0.82)', 'fx', { lineSize: 4, lineColor: '#0077b6' });
+  await p.call('stroke', {
+    points: arcPts(bcx - br * 0.24, bcy - br * 0.24, br * 0.35, br * 0.3, Math.PI * 1.05, Math.PI * 1.65, 8),
+    brush: 'pen', size: 4.5, color: WHITE, layer: 'fx',
   });
 
-  // Expanding & shrinking translucent sky-blue sleep bubble attached near the nose!
-  const bubbleScale = 0.5 - 0.5 * breath; // 0 -> 1 -> 0 smoothly over the breath
-  const br = 13 + 13 * bubbleScale;
-  const bcx = nose[0] + 12 + br * 0.78, bcy = nose[1] - 4 - br * 0.42;
-  const bPoly = ovalPts(bcx, bcy, br, br * 0.94, 0, 28);
-  await p.paintRegion(bPoly, WHITE, 'sticker');
-  await call('stroke', { points: [...bPoly, bPoly[0]], brush: 'pen', size: 14, hardness: 0.95, color: WHITE, layer: 'sticker' });
-
-  await p.paintRegion(bPoly, [188, 232, 255, 225], 'fx');
-  await layer('fx');
-  await color([78, 134, 192, 255]);
-  await brush('pen', { size: 4.2, hardness: 0.92 });
-  await call('stroke', { points: [...bPoly, bPoly[0]] });
-  await color(WHITE);
-  await brush('pen', { size: 5, hardness: 0.9 });
-  await call('stroke', { points: arcPts(bcx - br * 0.25, bcy - br * 0.25, br * 0.36, br * 0.32, Math.PI * 1.05, Math.PI * 1.65, 8) });
-
-  // Floating comic `Z` letters drifting upward on a 3-slot conveyor, scaling in and out cleanly with crisp white sticker borders!
+  // Three crisp floating `Z` letters drifting upward smoothly
   for (let k = 0; k < 3; k++) {
     const u = (t + k / 3) % 1;
     const env = Math.sin(Math.PI * u);
     if (env <= 0.18) continue;
-    const zx = 250 + u * 46 + Math.sin(TAU * u) * 7;
-    const zy = 128 - u * 76;
+    const zx = 256 + u * 44 + Math.sin(TAU * u) * 6;
+    const zy = 124 - u * 78;
     const zs = (7 + 9 * u) * env;
-    const zPath = [
+    const zPts = [
       [zx - zs, zy - zs * 0.85],
       [zx + zs, zy - zs * 0.85],
       [zx - zs, zy + zs * 0.85],
       [zx + zs, zy + zs * 0.85],
     ];
-    await stickerStrokes([zPath], [88, 105, 225], {
-      targetLayer: 'fx',
-      size: Math.max(3.2, 5.2 * env),
-      halo: Math.max(8, 11 * env),
-      opacity: 1,
+    await p.call('stroke', {
+      points: zPts, brush: 'pen', size: Math.max(3.5, 5.4 * env), color: '#5e60ce', layer: 'fx',
     });
   }
+
+  await p.finishStickerHalo();
 }
 
 export const SAMPLES = [
-  { id: '01-cheer', key: 'cheer', title: '신남 응원 (Cheer)', subject: 'KakaoTalk emoticon: Mochi Cat cheering joyfully', paint: paintCheer },
-  { id: '02-heart', key: 'heart', title: '하트 뿅뿅 (Heart)', subject: 'KakaoTalk emoticon: Mochi Cat hugging a pulsing heart', paint: paintHeart },
-  { id: '03-sleepy', key: 'sleepy', title: '쿨쿨 잘자요 (Sleepy)', subject: 'KakaoTalk emoticon: Mochi Cat nodding off with a sleep bubble', paint: paintSleepy },
+  { id: '01-cheer', key: 'cheer', title: 'Yay!', subject: 'Animated sticker: Cozy Capybara cheering with a bouncing yuzu', paint: paintCheer },
+  { id: '02-heart', key: 'heart', title: 'Love!', subject: 'Animated sticker: Cozy Capybara hugging a pulsing heart', paint: paintHeart },
+  { id: '03-sleepy', key: 'sleepy', title: 'Chill Zzz', subject: 'Animated sticker: Cozy Capybara relaxing in a hot spring with a sleep bubble', paint: paintSleepy },
 ];
 
 async function renderSample(sample, outDir) {
