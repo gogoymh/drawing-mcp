@@ -17,7 +17,7 @@ Give AI agents a real canvas, 25 expressive brushes, RGBA layers, Apple Pencil p
 </div>
 
 <!-- hard:start -->
-<p align="center"><img src="examples/hard/timelapse.gif" width="340" alt="Timelapse of 9 1024x1024 drawings, each painted stroke by stroke by an agent"></p>
+<p align="center"><img src="examples/hard/timelapse.gif" width="400" alt="Timelapse of 9 1024x1024 drawings, each painted stroke by stroke by an agent"></p>
 <p align="center"><sub>Nine <b>1024×1024</b> illustrations painted stroke by stroke by Claude through <code>drawing-mcp</code> — real brushes, gradients, layers &amp; symmetry, zero image-generation APIs.</sub></p>
 <!-- hard:end -->
 
