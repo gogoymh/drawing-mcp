@@ -125,13 +125,23 @@ Every artwork below was **painted directly by an agent through `drawing-mcp` too
 ### 4. Anime Illustration Timelapse (`800×1000` · `save_timelapse`)
 
 > [!TIP]
-> **Prompt &amp; Model**
-> - **Prompt:** *"Try drawing something in Japanese anime style."*
-> - **Model:** Gemini 4 Neon (High) via Antigravity (`drawing-mcp`)
+> **Same prompt, two models.** Both agents got only *"Try drawing something in Japanese anime style."* and painted through `drawing-mcp`.
 
 <!-- anime:start -->
-<p align="center"><a href="examples/showcase/anime-sakura-sunset.png"><img src="examples/showcase/anime-sakura-sunset-timelapse.gif" width="360" alt="Timelapse of a Japanese anime golden-hour portrait with sakura blossoms painted stroke by stroke"></a></p>
-<p align="center"><b>Golden Hour Sakura Breeze</b> · 800×1000 · 25 layers · 307 steps · <a href="examples/showcase/anime-sakura-sunset-timelapse.gif">timelapse gif</a> · <a href="examples/showcase/anime-sakura-sunset.png">png</a></p>
+<table align="center">
+<tr>
+<th align="center">Gemini 4 Neon (High) · Antigravity</th>
+<th align="center">Claude Opus 5.5 · Claude Code</th>
+</tr>
+<tr>
+<td align="center"><a href="examples/showcase/anime-sakura-sunset.png"><img src="examples/showcase/anime-sakura-sunset-timelapse.gif" width="360" alt="Timelapse of a Japanese anime golden-hour portrait with sakura blossoms painted stroke by stroke"></a></td>
+<td align="center"><a href="examples/showcase/anime-festival-night-opus.png"><img src="examples/showcase/anime-festival-night-opus-timelapse.gif" width="360" alt="Timelapse of a Japanese anime girl in a yukata at a summer night festival with fireworks and paper lanterns, painted stroke by stroke"></a></td>
+</tr>
+<tr>
+<td align="center"><b>Golden Hour Sakura Breeze</b><br><sub>25 layers · 307 steps · <a href="examples/showcase/anime-sakura-sunset-timelapse.gif">gif</a> · <a href="examples/showcase/anime-sakura-sunset.png">png</a></sub></td>
+<td align="center"><b>Summer Festival Night</b><br><sub>15 layers · 200 steps · <a href="examples/showcase/anime-festival-night-opus-timelapse.gif">gif</a> · <a href="examples/showcase/anime-festival-night-opus.png">png</a></sub></td>
+</tr>
+</table>
 <!-- anime:end -->
 
 ### 5. `256×256` Quick Gallery
