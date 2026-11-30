@@ -2,9 +2,9 @@
 
 # 🎨 drawing-mcp
 
-### A Procreate-inspired paint studio for AI agents over MCP.
+### A drawing app built for AI agents.
 
-Give AI agents a real canvas, 25 expressive brushes, RGBA layers, Apple Pencil pressure, symmetry guides, live browser preview, pure vector SVG export, frame-by-frame animation &amp; global Unicode typography — **with zero runtime dependencies.**
+The tools people draw with — brushes that respond to pressure, layers, a palette, symmetry guides, undo — handed to an agent over MCP.<br>It paints one stroke at a time while you watch in the browser, and exports PNG, SVG, stickers or video. **No runtime dependencies.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-2563eb.svg?style=flat-square)](LICENSE)
 [![Node.js >= 18](https://img.shields.io/badge/Node.js-%E2%89%A5%2018-16a34a?style=flat-square&logo=node.js&logoColor=white)](package.json)
@@ -25,11 +25,11 @@ Give AI agents a real canvas, 25 expressive brushes, RGBA layers, Apple Pencil p
 
 ## Why drawing-mcp?
 
-Most AI visuals are either black-box image diffusion (impossible to watch, direct, or edit stroke by stroke) or brittle hand-coded SVGs. **`drawing-mcp` hands the agent an actual artist's studio** — and lets you watch and critique every layer in real time.
+When people draw, they don't get the picture in one go. They sketch, block in color, add detail on a new layer, step back, and fix what looks off. `drawing-mcp` started from a simple idea: **let an agent use a drawing app the way a person does.** Every brush stroke is a tool call you can watch, point at, and undo — so the finished piece comes with editable layers and a replayable history, not just pixels.
 
 | | |
 |---|---|
-| **🖌️ Real Studio Brushes &amp; Pressure** | 25 painterly brushes (`ink`, `oil`, `watercolor`, `charcoal`, `neon`, `smudge`…) with `[x, y, pressure]` curves, Drawing Assist symmetry, and zero primitive `draw_shape` crutches. |
+| **🖌️ Real Studio Brushes &amp; Pressure** | 25 painterly brushes (`ink`, `oil`, `watercolor`, `charcoal`, `neon`, `smudge`…) with `[x, y, pressure]` curves and symmetry guides. Shapes are painted by hand, not stamped. |
 | **👀 Live Preview &amp; Visual Feedback** | Every stroke streams live to a browser canvas over SSE. Click a spot or drag a box to leave feedback; the agent fixes it and returns before/after crops. |
 | **📐 Pure Vector SVG &amp; Global Text** | Export layered, zero-raster scalable SVGs (`save_svg`, live `/canvas.svg`) and render typography in **any script** — Latin, CJK, Arabic/RTL, Hindi, Thai, Cyrillic, Greek &amp; Emoji. |
 | **🎬 Frame Animation &amp; 2K Video** | Build multi-layer animations with `tween_frames`, onion skinning, and `allFrames` effects. Export transparent WebP/APNG stickers, looping GIFs, or 2K H.264 MP4 shorts. |
@@ -157,7 +157,7 @@ flowchart LR
 
 ## Brushes
 
-25 expressive brushes across five families — all supporting inline `size`, `opacity`, `hardness`, `taper`, `pressureOpacity`, nib `angle`, and per-point `[x, y, pressure]` Apple Pencil sensitivity.
+25 expressive brushes across five families — all supporting inline `size`, `opacity`, `hardness`, `taper`, `pressureOpacity`, nib `angle`, and per-point `[x, y, pressure]` sensitivity.
 
 | Family | Brushes |
 |---|---|
@@ -250,21 +250,21 @@ flowchart LR
 | Tool | What it does |
 |---|---|
 | `new_canvas` / `load_image` | Create an empty RGBA canvas (asks the user if size or subject is missing) / load an existing PNG as a canvas or layer |
-| `transform_canvas` | Procreate canvas actions: `flip` horizontal/vertical, `rotate` 90/180/270°, `crop`, or `resize` (`scale` artwork or `canvas` bounds) |
+| `transform_canvas` | Canvas actions: `flip` horizontal/vertical, `rotate` 90/180/270°, `crop`, or `resize` (`scale` artwork or `canvas` bounds) |
 | `new_animation` | Frame-by-frame mode: e.g. 24 or 30 frames at 12–30 fps, each frame its own layered canvas |
 | `select_frame` / `next_frame` | Switch to a frame (`copyFrom`, `clearLayers`) / advance to the next frame carrying unchanged layers forward |
 | `tween_frames` | Interpolate a layer across `startFrame..endFrame` with `linear`, `ease_in`, `ease_out`, `ease_in_out`, `ping_pong` or `sine` (`seamless`, `wrap`) |
 | `batch` | Run many drawing, layer or frame steps in one call to cut round-trips |
 | `get_palette` / `manage_palette` | Inspect brushes/state; save custom named swatches, mix colors, and generate color harmonies (`shading`, `complementary`, `analogous`, `triadic`, …) |
 | `select_brush` / `select_color` / `pick_color` | Choose default brush/color, or eyedropper-sample `(x, y)` (with optional radius average) from the canvas or a layer |
-| `set_symmetry` | Procreate Drawing Assist symmetry guide (`vertical`, `horizontal`, `quadrant`, `radial` + kaleidoscope `mirror`) |
-| `set_selection` | Procreate Selection mask (`shape`, `fromLayer`, `magicWand`, `feather`, `add`/`subtract`/`intersect`, `invert`, `clear`) |
+| `set_symmetry` | Symmetry guide (`vertical`, `horizontal`, `quadrant`, `radial` + kaleidoscope `mirror`) |
+| `set_selection` | Selection mask (`shape`, `fromLayer`, `magicWand`, `feather`, `add`/`subtract`/`intersect`, `invert`, `clear`) |
 | `stroke` | Drag a brush through `[x, y]` or pressure-sensitive `[x, y, pressure]` points (`smooth` splines, `closed` loops, `quadratic`/`cubic` Beziers, multi-stroke batches) |
 | `draw_gradient` | Multi-stop `linear` or `radial` gradient across the canvas or clipped inside a region |
 | `draw_text` | Global Unicode typography — renders any language &amp; script (Latin, CJK, Arabic/RTL, Indic, Thai, Cyrillic, Greek, Emoji) with `sans`, `round`, `bold`, `serif`, `mono`, `pixel`, custom `fontFamily`, alignment, wrapping, rotation, and sticker `outlineColor` |
-| `fill` | Paint bucket (ColorDrop) with tolerance, `referenceLayer` / `sampleAll` lineart coloring, and `expand` anti-alias gap fill |
+| `fill` | Paint bucket with tolerance, `referenceLayer` / `sampleAll` lineart coloring, and `expand` anti-alias gap fill |
 | `erase` | Erase a path (`smooth`/`curve`/pressure), a shape, or a whole layer in one call; the selected brush and color stay |
-| `layer_effect` / `adjust_layer` | Euclidean `outline`, `shadow`, `glow` effects (`allFrames: true` for animations); Procreate Adjustments (`hue`, `saturation`, `lightness`, `brightness`, `contrast`, `temperature`, Gaussian `blur`, `noise`, `grayscale`, `invert`, `posterize`) |
+| `layer_effect` / `adjust_layer` | Euclidean `outline`, `shadow`, `glow` effects (`allFrames: true` for animations); adjustments (`hue`, `saturation`, `lightness`, `brightness`, `contrast`, `temperature`, Gaussian `blur`, `noise`, `grayscale`, `invert`, `posterize`) |
 | `get_pixel` | Read one RGBA pixel of the picture or of one layer |
 | `add_layer` / `set_layer` | Add or update layers: visibility, opacity, rename, 17 `blendMode`s (`normal`, `multiply`, `screen`, `overlay`, `add`, `darken`, `lighten`, `color_dodge`, `color_burn`, `soft_light`, `hard_light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`), `alphaLock`, `clipToBelow` |
 | `move_layer` / `duplicate_layer` | Reorder layers (`up`, `down`, `top`, `bottom`, `above`, `below`, index) / duplicate a layer with pixels, vector ops, and flags |
