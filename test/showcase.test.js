@@ -10,7 +10,7 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 test('README hero timelapse appears directly under the title and embeds pure-vector SVG & global typography showcase', () => {
   const md = readFileSync(join(ROOT, 'README.md'), 'utf8');
   const titlePos = md.indexOf('# 🎨 drawing-mcp');
-  const heroGifPos = md.indexOf('<img src="examples/hard/timelapse.gif"');
+  const heroGifPos = md.indexOf('<img src="examples/hard/hero.gif"');
   const quickStartPos = md.indexOf('## Quick start');
   assert.ok(titlePos >= 0 && heroGifPos > titlePos && heroGifPos < quickStartPos, 'hero 3x3 timelapse sits right below the title before Quick start');
 

@@ -121,13 +121,13 @@ export function timelapseGIF(width, height, frames, { maxFrames = 150, duration 
 /**
  * Tile several timelapses into one GIF grid that plays in sync: every tile starts blank and finishes on the same frame.
  * @param {Array<{ width: number, height: number, frames: Array<() => ArrayLike<number>>, query?: string }>} clips RGBA getters per tile, oldest first
- * @param {{ cols?: number, cell?: number, gap?: number, steps?: number, duration?: number, hold?: number, background?: number[] }} [opts]
- *   cell: tile side in px; gap: border between and around tiles; steps: frames in the shared timeline
+ * @param {{ cols?: number, cell?: number, gap?: number, steps?: number, duration?: number, hold?: number, background?: number[], captions?: boolean }} [opts]
+ *   cell: tile side in px; gap: border between and around tiles; steps: frames in the shared timeline; captions: false drops the prompt strip under each tile
  */
-export function tiledTimelapseGIF(clips, { cols = 3, cell = 256, gap = 6, steps = 60, duration = 7000, hold = 2500, background = [255, 255, 255, 255] } = {}) {
+export function tiledTimelapseGIF(clips, { cols = 3, cell = 256, gap = 6, steps = 60, duration = 7000, hold = 2500, background = [255, 255, 255, 255], captions: withCaptions = true } = {}) {
   if (!clips.length) throw new Error('tiledTimelapseGIF needs at least one clip');
   const rows = Math.ceil(clips.length / cols);
-  const captions = tileCaptions(clips, cell);
+  const captions = withCaptions ? tileCaptions(clips, cell) : { height: 0, strips: [] };
   const rowHeight = cell + captions.height;
   const W = cols * cell + (cols + 1) * gap, H = rows * rowHeight + (rows + 1) * gap;
   const T = Math.max(2, Math.min(steps, Math.max(...clips.map((c) => c.frames.length))));

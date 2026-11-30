@@ -4,6 +4,12 @@
 
 ### A drawing app built for AI agents.
 
+<!-- hard:start -->
+<img src="examples/hard/hero.gif" width="560" alt="Nine 1024x1024 illustrations painted stroke by stroke by an AI agent">
+
+<sub>Nine 1024×1024 pictures, each painted stroke by stroke by Claude through <code>drawing-mcp</code> · <a href="examples/hard/timelapse.gif">see the prompts</a></sub>
+<!-- hard:end -->
+
 The tools people draw with — brushes that respond to pressure, layers, a palette, symmetry guides, undo — handed to an agent over MCP.<br>It paints one stroke at a time while you watch in the browser, and exports PNG, SVG, stickers or video. **No runtime dependencies.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-2563eb.svg?style=flat-square)](LICENSE)
@@ -15,11 +21,6 @@ The tools people draw with — brushes that respond to pressure, layers, a palet
 [Quick Start](#quick-start) · [Showcase](#showcase) · [Why drawing-mcp?](#why-drawing-mcp) · [How It Works](#how-it-works) · [Brushes](#brushes) · [Tools](#tools) · [Benchmark](#benchmark-watch-an-agent-paint) · [License](#license)
 
 </div>
-
-<!-- hard:start -->
-<p align="center"><img src="examples/hard/timelapse.gif" width="400" alt="Timelapse of 9 1024x1024 drawings, each painted stroke by stroke by an agent"></p>
-<p align="center"><sub>Nine <b>1024×1024</b> illustrations painted stroke by stroke by Claude through <code>drawing-mcp</code> — real brushes, gradients, layers &amp; symmetry, zero image-generation APIs.</sub></p>
-<!-- hard:end -->
 
 ---
 
