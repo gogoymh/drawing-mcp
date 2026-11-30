@@ -169,19 +169,6 @@ flowchart LR
 
 25 expressive brushes across five families — all supporting inline `size`, `opacity`, `hardness`, `taper`, `pressureOpacity`, nib `angle`, and per-point `[x, y, pressure]` sensitivity.
 
-| Family | Brushes |
-|---|---|
-| **Lines** | `pencil` · `pixel` · `pen` · `ink` · `calligraphy` · `dashed` · `dotted` |
-| **Paint** | `marker` · `highlighter` · `brush` · `oil` · `dry_brush` · `watercolor` · `crayon` · `charcoal` |
-| **Effects** | `airbrush` · `splatter` · `sparkle` · `neon` · `rainbow` |
-| **Blend** | `smudge` · `blur` |
-| **Erasers** | `eraser` · `soft_eraser` · `pixel_eraser` |
-
-<details>
-<summary><b>🎨 View stroke samples for all 25 brushes</b></summary>
-
-<br>
-
 <!-- brushes:start -->
 **Lines**
 
@@ -233,8 +220,6 @@ flowchart LR
 | <img src="assets/brush-soft_eraser.png" width="200" alt="soft_eraser brush sample"> | `soft_eraser` | Soft, partial eraser that fades paint out. Lighten or feather edges. |
 | <img src="assets/brush-pixel_eraser.png" width="200" alt="pixel_eraser brush sample"> | `pixel_eraser` | Square, aliased eraser that clears whole pixels. Pixel art cleanup. |
 <!-- brushes:end -->
-
-</details>
 
 **Colors:** Built-in palette names (`red`, `sky`, `skin`, …), custom swatches saved via `manage_palette` / `pick_color`, `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgba(r, g, b, a)`, `hsl(h, s%, l%)` / `hsla(h, s%, l%, a)`, or `[r, g, b, a]`.
 
