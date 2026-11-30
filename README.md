@@ -122,7 +122,19 @@ Every artwork below was **painted directly by an agent through `drawing-mcp` too
 <p align="center"><a href="examples/reel/reel.mp4"><b>Watch full 2K MP4 (reel.mp4)</b></a> · 1440×2560 (9:16) · H.264 · 24 fps · 120 frames · 5 s · ready for YouTube Shorts, Instagram Reels &amp; TikTok</p>
 <!-- reel:end -->
 
-### 4. `256×256` Quick Gallery
+### 4. Anime Illustration Timelapse (`800×1000` · `save_timelapse`)
+
+> [!TIP]
+> **Prompt &amp; Model**
+> - **Prompt:** *"일본 애니메이션 스타일로 한번 그려볼래?"* (*"Try drawing something in Japanese anime style"*)
+> - **Model:** Gemini 4 Neon (High) via Antigravity (`drawing-mcp`)
+
+<!-- anime:start -->
+<p align="center"><a href="examples/showcase/anime-sakura-sunset.png"><img src="examples/showcase/anime-sakura-sunset-timelapse.gif" width="360" alt="Timelapse of a Japanese anime golden-hour portrait with sakura blossoms painted stroke by stroke"></a></p>
+<p align="center"><b>Golden Hour Sakura Breeze</b> · 800×1000 · 25 layers · 307 steps · <a href="examples/showcase/anime-sakura-sunset-timelapse.gif">timelapse gif</a> · <a href="examples/showcase/anime-sakura-sunset.png">png</a></p>
+<!-- anime:end -->
+
+### 5. `256×256` Quick Gallery
 
 <!-- examples:start -->
 <p align="center"><img src="examples/timelapse.gif" alt="Timelapse of 9 256x256 drawings, each painted stroke by stroke by an agent"></p>
