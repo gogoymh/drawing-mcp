@@ -11,18 +11,6 @@ Zero dependencies · Node ≥ 18 · Pure JS PNG / APNG / GIF / SVG encoders · f
 <!-- hard:start -->
 <p align="center"><img src="examples/hard/timelapse.gif" alt="Timelapse of 9 1024x1024 drawings, each painted stroke by stroke by an agent"></p>
 <p align="center"><sub>Nine 1024×1024 illustrations painted stroke by stroke by Claude through <code>drawing-mcp</code> — brushes, gradients, layers &amp; symmetry only.</sub></p>
-
-<details>
-<summary>View all 9 finished 1024×1024 paintings &amp; individual timelapses</summary>
-
-| | | |
-|:---:|:---:|:---:|
-| <img src="examples/hard/01-a-fox-curled-up-asleep-in-fresh-snow-und.png" width="240" alt="a fox curled up asleep in fresh snow under a pine tree at dusk"><br>*"a fox curled up asleep in fresh snow under a pine tree at dusk"*<br>8/10 · <a href="examples/hard/01-a-fox-curled-up-asleep-in-fresh-snow-und.gif">timelapse</a> | <img src="examples/hard/02-a-rainy-neon-lit-city-street-at-night-wi.png" width="240" alt="a rainy neon-lit city street at night with reflections on wet asphalt"><br>*"a rainy neon-lit city street at night with reflections on wet asphalt"*<br>7/10 · <a href="examples/hard/02-a-rainy-neon-lit-city-street-at-night-wi.gif">timelapse</a> | <img src="examples/hard/03-a-glass-of-water-a-lemon-and-a-copper-ke.png" width="240" alt="a glass of water, a lemon and a copper kettle on a kitchen table in morning light"><br>*"a glass of water, a lemon and a copper kettle on a kitchen table in morning light"*<br>8/10 · <a href="examples/hard/03-a-glass-of-water-a-lemon-and-a-copper-ke.gif">timelapse</a> |
-| <img src="examples/hard/04-an-old-fisherman-with-a-white-beard-and.png" width="240" alt="an old fisherman with a white beard and a yellow raincoat, portrait"><br>*"an old fisherman with a white beard and a yellow raincoat, portrait"*<br>9/10 · <a href="examples/hard/04-an-old-fisherman-with-a-white-beard-and.gif">timelapse</a> | <img src="examples/hard/05-a-hummingbird-hovering-in-front-of-a-red.png" width="240" alt="a hummingbird hovering in front of a red hibiscus flower"><br>*"a hummingbird hovering in front of a red hibiscus flower"*<br>8/10 · <a href="examples/hard/05-a-hummingbird-hovering-in-front-of-a-red.gif">timelapse</a> | <img src="examples/hard/06-a-steam-train-crossing-a-stone-arch-brid.png" width="240" alt="a steam train crossing a stone arch bridge over a mountain gorge"><br>*"a steam train crossing a stone arch bridge over a mountain gorge"*<br>8/10 · <a href="examples/hard/06-a-steam-train-crossing-a-stone-arch-brid.gif">timelapse</a> |
-| <img src="examples/hard/07-a-koi-pond-seen-from-above-with-lily-pad.png" width="240" alt="a koi pond seen from above with lily pads and three koi"><br>*"a koi pond seen from above with lily pads and three koi"*<br>9/10 · <a href="examples/hard/07-a-koi-pond-seen-from-above-with-lily-pad.gif">timelapse</a> | <img src="examples/hard/08-a-hot-air-balloon-festival-over-green-hi.png" width="240" alt="a hot air balloon festival over green hills at sunrise"><br>*"a hot air balloon festival over green hills at sunrise"*<br>9/10 · <a href="examples/hard/08-a-hot-air-balloon-festival-over-green-hi.gif">timelapse</a> | <img src="examples/hard/09-a-cozy-library-with-tall-bookshelves-a-r.png" width="240" alt="a cozy library with tall bookshelves, a reading chair and a fireplace"><br>*"a cozy library with tall bookshelves, a reading chair and a fireplace"*<br>9/10 · <a href="examples/hard/09-a-cozy-library-with-tall-bookshelves-a-r.gif">timelapse</a> |
-
-Rebuild with `node bench/run.js --agent claude --queries bench/queries-hard.json --size 1024 --parallel 5 --judge claude` then `node bench/examples.js bench/results/<run> --out examples/hard --block hard --cell 384 --cols 3 --width 240 --clips`.
-</details>
 <!-- hard:end -->
 
 ---
@@ -89,25 +77,13 @@ One `new_animation` of 120 frames at 1440×2560, painted frame by frame through 
 Rebuild with `node scripts/reel.js` (a quick draft: `node scripts/reel.js --width 360 --out /tmp/reel`).
 <!-- reel:end -->
 
-### More examples (256×256 benchmark gallery)
-
-<details>
-<summary>Expand 10 benchmark queries painted at 256×256 + 3×3 timelapse</summary>
+### 256×256 Quick Gallery
 
 <!-- examples:start -->
-<p align="center"><img src="examples/timelapse.gif" alt="Timelapse of 9 drawings, each painted stroke by stroke by an agent"></p>
-
-| | |
-|:---:|:---:|
-| <img src="examples/01-a-red-apple-on-a-wooden-table.png" width="256" alt="a red apple on a wooden table"><br>*"a red apple on a wooden table"*<br>9/10 | <img src="examples/02-a-cat-sitting-on-a-windowsill.png" width="256" alt="a cat sitting on a windowsill"><br>*"a cat sitting on a windowsill"*<br>8/10 |
-| <img src="examples/03-sunset-over-the-sea-with-a-sailboat.png" width="256" alt="sunset over the sea with a sailboat"><br>*"sunset over the sea with a sailboat"*<br>9/10 | <img src="examples/04-a-cozy-house-with-a-tree-and-a-fence.png" width="256" alt="a cozy house with a tree and a fence"><br>*"a cozy house with a tree and a fence"*<br>9/10 |
-| <img src="examples/05-a-smiling-cartoon-face.png" width="256" alt="a smiling cartoon face"><br>*"a smiling cartoon face"*<br>9/10 | <img src="examples/06-a-night-sky-with-a-full-moon-and-stars.png" width="256" alt="a night sky with a full moon and stars"><br>*"a night sky with a full moon and stars"*<br>9/10 |
-| <img src="examples/07-a-bicycle.png" width="256" alt="a bicycle"><br>*"a bicycle"*<br>9/10 | <img src="examples/08-a-bowl-of-ramen-with-chopsticks.png" width="256" alt="a bowl of ramen with chopsticks"><br>*"a bowl of ramen with chopsticks"*<br>8/10 |
-| <img src="examples/09-a-lighthouse-on-a-rocky-cliff.png" width="256" alt="a lighthouse on a rocky cliff"><br>*"a lighthouse on a rocky cliff"*<br>9/10 | <img src="examples/10-a-goldfish-in-a-round-bowl.png" width="256" alt="a goldfish in a round bowl"><br>*"a goldfish in a round bowl"*<br>9/10 |
+<p align="center"><img src="examples/timelapse.gif" alt="Timelapse of 9 256x256 drawings, each painted stroke by stroke by an agent"></p>
 <!-- examples:end -->
 
-Rebuild with `node bench/run.js --agent claude --judge claude` then `node bench/examples.js bench/results/<run>` (PNGs, the tiled GIF and this table).
-</details>
+Rebuild with `node bench/run.js --agent claude --judge claude` then `node bench/examples.js bench/results/<run>`.
 
 ---
 

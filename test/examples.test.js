@@ -48,12 +48,13 @@ test('examples: 10 different queries each with a real agent-painted PNG', () => 
   }
 });
 
-test('examples: README shows every query next to its picture', () => {
+test('examples: README embeds the 3x3 timelapse without duplicating static PNG cards', () => {
   const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
   const block = readme.slice(readme.indexOf('<!-- examples:start -->'), readme.indexOf('<!-- examples:end -->'));
+  assert.ok(block.includes('examples/timelapse.gif'), 'README embeds examples/timelapse.gif');
+  assert.ok(!block.includes('| | |'), 'no duplicate static table under the timelapse GIF');
   for (const e of committed()) {
-    assert.ok(block.includes(`examples/${e.image}`), `README links ${e.image}`);
-    assert.ok(block.includes(e.query), `README shows "${e.query}"`);
+    assert.ok(existsSync(join(ROOT, 'examples', e.image)), `${e.image} exists`);
   }
 });
 

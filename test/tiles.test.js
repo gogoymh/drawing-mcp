@@ -77,11 +77,10 @@ test('tiles: committed examples/timelapse.gif animates the 3x3 grid to the 9 exa
   });
 });
 
-test('tiles: README shows the tiled timelapse above the examples table', () => {
+test('tiles: README embeds the tiled timelapse GIF in the examples block', () => {
   const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
   const block = readme.slice(readme.indexOf('<!-- examples:start -->'), readme.indexOf('<!-- examples:end -->'));
-  const at = block.indexOf('<img src="examples/timelapse.gif"');
-  assert.ok(at > 0 && at < block.indexOf('| | |'), 'GIF comes before the table');
+  assert.ok(block.includes('<img src="examples/timelapse.gif"'), 'README shows the tiled timelapse GIF');
 });
 
 test('tiles: bench/examples.js tiles a bench run into timelapse.gif and links it in the README', () => {
