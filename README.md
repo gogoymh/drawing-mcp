@@ -138,8 +138,8 @@ Every artwork below was **painted directly by an agent through `drawing-mcp` too
 <td align="center"><a href="examples/showcase/anime-festival-night-opus.png"><img src="examples/showcase/anime-festival-night-opus-timelapse.gif" width="360" alt="Timelapse of a Japanese anime girl in a yukata at a summer night festival with fireworks and paper lanterns, painted stroke by stroke"></a></td>
 </tr>
 <tr>
-<td align="center"><b>Golden Hour Sakura Breeze</b><br><sub>25 layers · 307 steps · <a href="examples/showcase/anime-sakura-sunset-timelapse.gif">gif</a> · <a href="examples/showcase/anime-sakura-sunset.png">png</a></sub></td>
-<td align="center"><b>Summer Festival Night</b><br><sub>15 layers · 200 steps · <a href="examples/showcase/anime-festival-night-opus-timelapse.gif">gif</a> · <a href="examples/showcase/anime-festival-night-opus.png">png</a></sub></td>
+<td align="center"><sub>25 layers · 307 steps · <a href="examples/showcase/anime-sakura-sunset-timelapse.gif">gif</a> · <a href="examples/showcase/anime-sakura-sunset.png">png</a></sub></td>
+<td align="center"><sub>15 layers · 200 steps · <a href="examples/showcase/anime-festival-night-opus-timelapse.gif">gif</a> · <a href="examples/showcase/anime-festival-night-opus.png">png</a></sub></td>
 </tr>
 </table>
 <!-- anime:end -->
