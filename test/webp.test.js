@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { connect } from './client.js';
 import { decodeWebPFrame, readAPNG, readWebP } from './webp.js';
 
-const ok = (r) => { assert.ok(!r.isError, r.content?.[0]?.text); return r.content[0].text; };
+const ok = (r) => { assert.ok(!r.isError, r.content?.[0]?.text); return r.content.findLast((i) => i.type === 'text').text; };
 const at = (data, w, x, y) => [...data.subarray((y * w + x) * 4, (y * w + x) * 4 + 4)];
 
 test('save_animation writes a transparent animated WebP with configurable loops and no leftover temp files', async () => {

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { connect } from './client.js';
 import { readMP4, decodeFrames } from './mp4.js';
 
-const ok = (r) => { assert.ok(!r.isError, r.content?.[0]?.text); return r.content[0].text; };
+const ok = (r) => { assert.ok(!r.isError, r.content?.[0]?.text); return r.content.findLast((i) => i.type === 'text').text; };
 const near = (a, b, tol = 12) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
 const COLORS = [[255, 0, 0], [0, 200, 0], [0, 0, 255], [255, 220, 0], [255, 0, 255], [0, 220, 255]];
 

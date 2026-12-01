@@ -20,7 +20,7 @@ test('save_timelapse writes a GIF from the blank canvas to the last stroke', asy
     const out = join(dir, 'sub', 'timelapse.gif');
     const res = await c.call('save_timelapse', { path: out, duration: 2 });
     assert.ok(!res.isError, res.content[0].text);
-    assert.match(res.content[0].text, /5-step timelapse GIF/);
+    assert.match(res.content.at(-1).text, /5-step timelapse GIF/);
     const gif = decodeGIF(readFileSync(out));
     assert.equal(gif.width, 256); // 64px canvas is upscaled 4x
     assert.equal(gif.frames.length, 5);

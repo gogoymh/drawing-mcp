@@ -919,6 +919,16 @@ const DRAWS = new Set([
   'undo', 'redo', 'set_layer', 'move_layer', 'duplicate_layer', 'merge_layers', 'delete_layer',
 ]);
 
+/** Tools that put paint on the picture: each one counts toward the forced auto view (batch counts its steps). */
+const PAINTS = new Set([...DRAWS, 'stroke', 'erase'].filter((t) => !['new_canvas', 'new_animation', 'select_frame'].includes(t)));
+/** Export tools: they attach the picture when it changed since the agent last looked. */
+const SAVES = new Set(['save_canvas', 'save_svg', 'save_animation', 'save_video', 'save_frames', 'save_timelapse']);
+/** Painting steps between forced views: DRAWING_MCP_AUTO_VIEW (default 8, 0 turns it off). */
+const autoViewEvery = () => {
+  const v = Number(process.env.DRAWING_MCP_AUTO_VIEW ?? 8);
+  return Number.isFinite(v) && v >= 0 ? Math.round(v) : 8;
+};
+
 const text = (t) => ({ content: [{ type: 'text', text: t }] });
 const fail = (t) => ({ content: [{ type: 'text', text: t }], isError: true });
 /** A comment as the agent and the page see it. */
@@ -956,8 +966,10 @@ export class DrawingBoard {
    *   preview?: () => Promise<string | null>, onChange?: (rev: number) => void }} opts
    *   preview starts the live preview page on demand and returns its URL; onChange fires after every change to the picture.
    */
-  constructor({ log, preview, onChange, onFeedback, recorder } = {}) {
+  constructor({ log, preview, onChange, onFeedback, recorder, autoView } = {}) {
     this.onFeedback = onFeedback;
+    this.autoView = autoView ?? autoViewEvery();
+    this.unseen = 0;
     this.feedback = [];
     this.feedbackId = 0;
     this.log = log || (() => {});
@@ -1005,6 +1017,8 @@ export class DrawingBoard {
     const started = Date.now();
     try {
       const result = await this.dispatch(name, args || {});
+      if (PAINTS.has(name) && !result.isError) this.unseen++;
+      if (!result.isError) this.attachAutoView(name, result);
       if (DRAWS.has(name) && !result.isError) this.recorder.frame(this.canvas);
       if (MUTATING.has(name) && !result.isError) this.changed();
       const unread = this.unread();
@@ -1019,6 +1033,34 @@ export class DrawingBoard {
       this.recorder.call(name, args, false, Date.now() - started, err.message);
       return fail(err.message);
     }
+  }
+
+  /**
+   * Forced self-check: after autoView painting steps without a full look, or on export of unseen changes,
+   * append the whole picture at its real resolution so the agent always sees what it painted.
+   */
+  attachAutoView(name, result) {
+    if (!this.autoView || !this.canvas || !this.unseen) return;
+    const save = SAVES.has(name);
+    if (!save && this.unseen < this.autoView) return;
+    const steps = this.unseen;
+    const sheet = save && this.animation && name !== 'save_canvas' && name !== 'save_svg';
+    const view = sheet ? this.viewCanvasTool({ sheet: true }) : this.fullView();
+    const image = view.content.find((i) => i.type === 'image');
+    const why = save ? `Final check before export (${steps} unseen painting step(s))` : `Auto view after ${steps} painting step(s)`;
+    const note = `\n\n${why}: the image above is the whole ${sheet ? 'animation sheet' : 'picture'} as it is now. Compare it with what you meant to paint; fix wrong shapes, proportions, colors or covered details before going on.`;
+    const last = result.content.at(-1);
+    if (last?.type === 'text') { result.content.splice(-1, 0, image); last.text += note; } else result.content.push(image, { type: 'text', text: note.trim() });
+    this.log(`auto view: ${name} after ${steps} unseen step(s), ${Math.round(image.data.length * 0.75 / 1024)} KB`);
+  }
+
+  /** The composited current picture at its real resolution (small canvases upscaled to at least 256px). */
+  fullView() {
+    const c = this.requireCanvas();
+    const scale = Math.max(1, Math.min(16, Math.ceil(256 / Math.max(c.width, c.height))));
+    const px = scale === 1 ? c.composite() : upscaleNearest(c.composite(), c.width, c.height, scale);
+    this.unseen = 0;
+    return { content: [{ type: 'image', data: encodePNG(c.width * scale, c.height * scale, px).toString('base64'), mimeType: 'image/png' }] };
   }
 
   changed() {
@@ -1333,6 +1375,7 @@ export class DrawingBoard {
     this.symmetry = { mode: 'off' };
     this.poseGuide = null;
     this.recorder.reset();
+    this.unseen = 0;
     if (this.feedback.length) { this.feedback = []; this.feedbackChanged(); }
     if (this.preview && !this.previewUrl) {
       try { this.previewUrl = await this.preview(); } catch (err) { this.log(`preview unavailable: ${err.message}`); }
@@ -1813,6 +1856,7 @@ export class DrawingBoard {
         return fail(`Batch stopped at step ${i + 1}/${steps.length} (${tool}): ${r.content?.[0]?.text || 'failed'}`);
       }
       if (MUTATING.has(tool)) mutated = true;
+      if (PAINTS.has(tool)) this.unseen++;
       if (DRAWS.has(tool) && this.canvas) this.recorder.frame(this.canvas);
       for (const item of r.content || []) {
         if (item.type === 'image') images.push(item);
@@ -2236,6 +2280,8 @@ export class DrawingBoard {
   }
 
   viewCanvasTool(a = {}) {
+    // A look at the whole current picture counts as a check; crops, single layers and other frames do not.
+    if (!a.crop && a.layer == null && a.frame == null) this.unseen = 0;
     if (a.sheet) {
       const { frames, blank, fps, frame: activeFrame } = this.requireAnimation();
       const n = frames.length;

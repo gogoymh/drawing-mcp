@@ -170,7 +170,7 @@ flowchart LR
 1. **Set the stage.** `new_canvas` never stops to ask: leave out the size and it opens a 512×512 canvas.
 2. **Watch live.** `new_canvas` returns a local browser URL (`http://127.0.0.1:<port>/`) showing every stroke over SSE, the layer stack, active brush, and live `/canvas.svg`.
 3. **Paint in layers.** Background, rough forms, details, and lighting — with 25 brushes, pressure curves, symmetry &amp; 3D pose guides, additive lighting, procedural textures, seeded scatter, alpha lock, clipping masks, and 17 blend modes.
-4. **Critique &amp; refine.** `view_canvas` returns a PNG (with optional `crop`, `grid`, `guides`, `onionSkin`, or `sheet`) so the agent inspects its own work and refines with `erase`, `adjust_layer`, `undo` / `redo`.
+4. **Critique &amp; refine.** `view_canvas` returns a PNG (with optional `crop`, `grid`, `guides`, `onionSkin`, or `sheet`) so the agent inspects its own work and refines with `erase`, `adjust_layer`, `undo` / `redo`. It never paints blind: after every 8 painting steps without a full look, and on export of unseen changes, the whole picture is attached to the reply at full resolution.
 5. **Point &amp; collaborate.** Click a spot or drag a box on the live preview to leave a comment. The agent reads it with `get_feedback`, fixes it, and resolves it with `resolve_feedback` — complete with before/after crops and a **Reopen** flow.
 6. **Export anywhere.** `save_canvas` (PNG), `save_svg` (layered scalable SVG), `save_animation` (WebP / APNG / GIF), `save_video` (H.264 MP4), or `save_timelapse` (GIF).
 
@@ -179,6 +179,7 @@ flowchart LR
 | Variable | Effect |
 |---|---|
 | `DRAWING_MCP_PREVIEW=0` | Disable the local live preview server |
+| `DRAWING_MCP_AUTO_VIEW=8` | Painting steps between forced full-resolution views (`0` turns it off) |
 | `DRAWING_MCP_PREVIEW_PORT=4777` | Pin the preview port (default: automatic free port) |
 | `DRAWING_MCP_RECORD=/some/dir` | Record every drawing step to `/some/dir/frames/` as numbered PNGs |
 | `DRAWING_MCP_FFMPEG=/path/to/ffmpeg` | Custom `ffmpeg` binary for `save_video` (default: `ffmpeg` on `PATH`) |

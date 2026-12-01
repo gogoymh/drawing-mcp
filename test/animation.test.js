@@ -8,7 +8,7 @@ import { connect } from './client.js';
 import { decodePNG } from '../src/png.js';
 import { decodeGIF } from './gifdecode.js';
 
-const ok = (r) => { assert.ok(!r.isError, r.content?.[0]?.text); return r.content[0].text; };
+const ok = (r) => { assert.ok(!r.isError, r.content?.[0]?.text); return r.content.findLast((i) => i.type === 'text').text; };
 const tmp = () => mkdtempSync(join(tmpdir(), 'dm-anim-'));
 
 /** Decode an APNG written by encodeAPNG (full frames, filter none) into its control data and RGBA frames. */
