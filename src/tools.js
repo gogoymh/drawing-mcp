@@ -1,5 +1,5 @@
 // MCP tool definitions and handlers for the drawing board.
-import { existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import * as canvasMod from './canvas.js';
 import { Canvas, BRUSHES, BRUSH_GROUPS, BLEND_MODES, PALETTE, MAX_SIDE, parseColor, layerPixels, over } from './canvas.js';
@@ -8,6 +8,7 @@ import { smoothPolyline, bezierPolyline, symmetryTransforms } from './curves.js'
 import { LIGHT_KINDS, TEXTURE_KINDS, SCATTER_KINDS, Rng, paintLightOnCanvas, paintTextureOnCanvas, paintScatterOnCanvas } from './procedural.js';
 import { POSE_PRESETS, PROPORTIONS, buildPoseGuide, overlayPoseGuide, paintPoseGuideOnCanvas } from './pose.js';
 import { decodePNG, encodeAPNG, encodePNG } from './png.js';
+import { traceRegion, traceLines } from './trace.js';
 import { encodeGIF } from './gif.js';
 import { Recorder, resize } from './recorder.js';
 import { exportAnimationSVG, exportCanvasSVG } from './svg.js';
@@ -850,7 +851,27 @@ export const TOOLS = [
         guides: { type: 'boolean', default: false, description: 'Overlay active symmetry guide lines and selection boundary (non-destructive)' },
         onionSkin: { type: ['boolean', 'integer'], description: 'In animation mode, ghost 1-3 previous (rose) and next (cyan) frames underneath' },
         sheet: { type: 'boolean', default: false, description: 'In animation mode, view all frames side by side on a numbered contact sheet' },
+        compare: { type: 'string', description: 'Reference PNG path: show your picture and the reference (stretched to the canvas, same crop) side by side to spot where shapes drift' },
       },
+    },
+  },
+  {
+    name: 'trace_reference',
+    description: 'Lightbox for studies: measure a reference PNG instead of guessing coordinates. mode "region" flood-selects the similar-colour area at (x, y) and returns its outline as polygon points plus its average colour (feed them to draw_gradient shape="polygon"); mode "lines" returns the dark ink lines inside area as polylines plus their colour and width (feed them to stroke). Coordinates are canvas pixels; the reference is stretched to the canvas size. It never paints.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Reference PNG file' },
+        mode: { type: 'string', enum: ['region', 'lines'], default: 'region' },
+        x: { type: 'number', description: 'region: a point inside the shape' },
+        y: { type: 'number', description: 'region: a point inside the shape' },
+        tolerance: { type: 'number', minimum: 1, maximum: 255, default: 40, description: 'region: colour distance still counted as the same shape' },
+        area: { type: 'object', description: 'lines: box { x, y, width, height } to read lines from', properties: { x: { type: 'number' }, y: { type: 'number' }, width: { type: 'number', minimum: 1 }, height: { type: 'number', minimum: 1 } } },
+        threshold: { type: 'number', minimum: 1, maximum: 255, default: 80, description: 'lines: pixels darker than this count as ink' },
+        simplify: { type: 'number', minimum: 0, maximum: 20, description: 'Point spacing tolerance in px (default 2 for regions, 1.5 for lines)' },
+        maxLines: { type: 'integer', minimum: 1, maximum: 400, default: 60, description: 'lines: keep the longest N' },
+      },
+      required: ['path'],
     },
   },
   {
@@ -1338,6 +1359,7 @@ export class DrawingBoard {
       case 'undo': return text(this.requireCanvas().undo() ? 'Undid the last action.' : 'Nothing to undo.');
       case 'redo': return text(this.requireCanvas().redo() ? 'Redid the last undone action.' : 'Nothing to redo.');
       case 'view_canvas': return this.viewCanvasTool(a);
+      case 'trace_reference': return this.traceReferenceTool(a);
       case 'save_canvas': {
         const c = this.requireCanvas();
         if (!a.path) throw new Error('path is required');
@@ -2303,6 +2325,36 @@ export class DrawingBoard {
     return text(`Tweened layer "${layerName}" across frames ${startFrame}..${endFrame} (${count} frames, easing=${easing}${extras ? `, ${extras}` : ''}).`);
   }
 
+  /** Reference PNG stretched to the canvas size, cached by path and mtime (one at a time). */
+  reference(path) {
+    const c = this.requireCanvas();
+    const file = resolve(String(path));
+    if (!existsSync(file)) throw new Error(`Reference file not found: ${file}`);
+    const key = `${file}:${statSync(file).mtimeMs}:${c.width}x${c.height}`;
+    if (this.refCache?.key !== key) {
+      const img = decodePNG(readFileSync(file));
+      const data = img.width === c.width && img.height === c.height ? img.data : resize(img.data, img.width, img.height, c.width, c.height);
+      this.refCache = { key, img: { width: c.width, height: c.height, data } };
+      this.log(`reference loaded: ${file} ${img.width}x${img.height} -> ${c.width}x${c.height}`);
+    }
+    return this.refCache.img;
+  }
+
+  traceReferenceTool(a = {}) {
+    if (!a.path) throw new Error('path is required');
+    const img = this.reference(a.path);
+    if ((a.mode ?? 'region') === 'lines') {
+      const area = a.area || { x: 0, y: 0, width: img.width, height: img.height };
+      const res = traceLines(img, area, { threshold: a.threshold ?? 80, simplify: a.simplify ?? 1.5, maxLines: a.maxLines ?? 60 });
+      const pts = res.lines.reduce((n, l) => n + l.length, 0);
+      return text(`Traced ${res.lines.length} line(s), ${pts} points, ink ${res.ink}, average width ${res.width}px. Paint them with stroke strokes=lines, size≈width.\n${JSON.stringify({ ink: res.ink, width: res.width, lines: res.lines })}`);
+    }
+    if (a.x == null || a.y == null) throw new Error('region mode needs x and y inside the shape');
+    const res = traceRegion(img, +a.x, +a.y, { tolerance: a.tolerance ?? 40, simplify: a.simplify ?? 2 });
+    if (!res) throw new Error(`Point (${a.x}, ${a.y}) is outside the reference`);
+    return text(`Region at (${a.x}, ${a.y}): ${res.points.length} outline points, colour ${res.color}, ${res.area} px, bbox ${res.bbox.join(',')}. Paint it with draw_gradient shape="polygon" points=points.\n${JSON.stringify({ color: res.color, points: res.points })}`);
+  }
+
   viewCanvasTool(a = {}) {
     // A look at the whole current picture counts as a check; crops, single layers and other frames do not.
     if (!a.crop && a.layer == null && a.frame == null) this.unseen = 0;
@@ -2410,8 +2462,25 @@ export class DrawingBoard {
       overlayGuides(scaled, outW, outH, ox, oy, scale, c, this.symmetry, this.poseGuide);
     }
 
-    const png = encodePNG(outW, outH, scaled);
-    const cropNote = a.crop ? ` · crop (${ox},${oy} ${viewW}x${viewH})` : '';
+    let pngW = outW, pngPx = scaled;
+    if (a.compare) { // picture | reference, same crop and scale
+      const ref = this.reference(a.compare).data;
+      let rb = ref;
+      if (a.crop) {
+        rb = new Uint8ClampedArray(viewW * viewH * 4);
+        for (let y = 0; y < viewH; y++) rb.set(ref.subarray(((oy + y) * c.width + ox) * 4, ((oy + y) * c.width + ox + viewW) * 4), y * viewW * 4);
+      }
+      const rs = scale === 1 ? rb : upscaleNearest(rb, viewW, viewH, scale);
+      const gap = 6;
+      pngW = outW * 2 + gap;
+      pngPx = new Uint8ClampedArray(pngW * outH * 4).fill(255);
+      for (let y = 0; y < outH; y++) {
+        pngPx.set(scaled.subarray(y * outW * 4, (y + 1) * outW * 4), y * pngW * 4);
+        pngPx.set(rs.subarray(y * outW * 4, (y + 1) * outW * 4), (y * pngW + outW + gap) * 4);
+      }
+    }
+    const png = encodePNG(pngW, outH, pngPx);
+    const cropNote = (a.crop ? ` · crop (${ox},${oy} ${viewW}x${viewH})` : '') + (a.compare ? ' · left: your picture, right: reference' : '');
     const gridNote = a.grid ? ' · grid on' : '';
     const guideNote = a.guides ? ' · guides on' : '';
     const onionNote = a.onionSkin ? ' · onionSkin on' : '';

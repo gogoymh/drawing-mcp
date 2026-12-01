@@ -258,7 +258,7 @@ flowchart LR
 | **Canvas &amp; Animation** | `new_canvas` · `load_image` · `transform_canvas` · `new_animation` · `select_frame` · `next_frame` · `tween_frames` · `batch` |
 | **Brushes, Lighting, Atmosphere &amp; Guides** | `stroke` · `draw_gradient` · `draw_light` · `draw_texture` · `draw_scatter` · `draw_text` · `fill` · `erase` · `select_brush` · `select_color` · `pick_color` · `get_palette` · `manage_palette` · `set_symmetry` · `set_pose_guide` · `set_selection` |
 | **Layers &amp; Adjustments** | `add_layer` · `set_layer` · `select_layer` · `list_layers` · `get_layer` · `move_layer` · `duplicate_layer` · `copy_layer` · `transform_layer` · `merge_layers` · `delete_layer` · `layer_effect` · `adjust_layer` · `get_pixel` · `undo` · `redo` |
-| **Inspect &amp; Feedback** | `view_canvas` · `get_feedback` · `resolve_feedback` |
+| **Inspect &amp; Feedback** | `view_canvas` · `trace_reference` · `get_feedback` · `resolve_feedback` |
 | **Export** | `save_canvas` · `save_svg` · `save_frames` · `save_animation` · `save_video` · `save_timelapse` |
 
 <details>
@@ -295,7 +295,8 @@ flowchart LR
 | `copy_layer` / `transform_layer` | Copy layers across frames / shift, scale, `flipX`/`flipY`, rotate or edge-wrap held strokes without blur |
 | `merge_layers` / `delete_layer` | Merge down (`all: true` to flatten) / drop a layer |
 | `undo` / `redo` | Step backward or forward (up to 30 levels, layer &amp; canvas actions included) |
-| `view_canvas` | View picture or one layer as PNG, with `crop` zoom, coordinate `grid`, symmetry/selection/pose `guides`, animation `onionSkin`, or multi-frame `sheet` |
+| `view_canvas` | View picture or one layer as PNG, with `crop` zoom, coordinate `grid`, symmetry/selection/pose `guides`, animation `onionSkin`, multi-frame `sheet`, or side-by-side `compare` with a reference |
+| `trace_reference` | Lightbox for studies: returns a reference shape's outline points and colour (`region`) or its ink lines with width and colour (`lines`), so the agent paints exact shapes instead of guessing |
 | `save_canvas` / `save_svg` | Write flattened PNG (or `.svg` automatically) / export scalable layered vector SVG (`mode: auto|vector|raster`, `textAsPath`, `animated` CSS keyframes) |
 | `save_frames` / `save_animation` | Write numbered RGBA PNGs / animated WebP (`.webp`), looping APNG (`.png`), or animated GIF (`.gif`) |
 | `save_video` | Write the animation as an H.264 MP4 for Shorts, Reels and TikTok (`loops`, `scale`, `background`, optional `audio` muxing; needs `ffmpeg`) |
