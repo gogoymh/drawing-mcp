@@ -219,6 +219,17 @@ export function exportCanvasSVG(canvas, opts = {}) {
   /** Build a smooth closed ribbon <path> for variable-width (tapered, pressure-sensitive, or flat-nib calligraphy) strokes. */
   const variableWidthRibbon = (pts, brush, fillHex, opacity) => {
     const r = Math.max(0.5, brush.size / 2);
+    if (brush.taper > 0) {
+      // The taper swells between the points too: sample long segments, or a 2-point stroke stays a hairline.
+      const total = pts.slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]), 0);
+      const step = Math.max(2, r, total / 48), dense = [pts[0]];
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1], b = pts[i], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step);
+        const pa = a[2] ?? 1, pb = b[2] ?? 1;
+        for (let k = 1; k <= n; k++) dense.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n, pa + ((pb - pa) * k) / n]);
+      }
+      if (dense.length > 1) pts = dense;
+    }
     const lens = [];
     let L = 0;
     for (let i = 1; i < pts.length; i++) {
@@ -542,7 +553,8 @@ export function exportCanvasSVG(canvas, opts = {}) {
         outlineAttrs = ` paint-order="stroke" stroke="${rgbHex(op.outlineColor)}" stroke-width="${f(op.outlineWidth * 2)}" stroke-linejoin="round"${outOp < 0.999 ? ` stroke-opacity="${f(outOp)}"` : ''}`;
       }
       const tspans = layout.lines.map((line, i) =>
-        `<tspan x="${f(op.x)}" y="${f(op.y + i * layout.stepY)}">${esc(line || ' ')}</tspan>`,
+        // dominant-baseline is repeated on each line: WebKit does not inherit it from <text>, and would hang the text a line too high.
+        `<tspan x="${f(op.x)}" y="${f(op.y + i * layout.stepY)}" dominant-baseline="hanging">${esc(line || ' ')}</tspan>`,
       ).join('');
       elementCount++;
       return [`<text x="${f(op.x)}" y="${f(op.y)}" font-family="${esc(fam)}" font-size="${f(layout.s)}" font-weight="${weight}" text-anchor="${anchor}" direction="auto" dominant-baseline="hanging" fill="${fillHex}"${opAttr}${outlineAttrs}${ls}${rot}>${tspans}</text>`];
@@ -586,7 +598,9 @@ export function exportCanvasSVG(canvas, opts = {}) {
       steps.push(`<feFlood flood-color="${fxCol}" flood-opacity="${f(fxOp)}" result="col"/>`);
       steps.push(`<feComposite in="col" in2="${cur}" operator="in" result="fx"/>`);
       steps.push('<feMerge><feMergeNode in="fx"/><feMergeNode in="SourceGraphic"/></feMerge>');
-      defs.push(`<filter id="${fid}" x="-25%" y="-25%" width="150%" height="150%">${steps.join('')}</filter>`);
+      // The region is the canvas plus the reach of the effect: a box relative to the painted shape would clip a wide glow around a small one.
+      const reach = Math.ceil(sz + blurStd * 3 + Math.max(Math.abs(dx), Math.abs(dy))) + 2;
+      defs.push(`<filter id="${fid}" filterUnits="userSpaceOnUse" x="${-reach}" y="${-reach}" width="${W + 2 * reach}" height="${H + 2 * reach}">${steps.join('')}</filter>`);
       const wrapped = `<g filter="url(#${fid})">${layerElements.join('')}</g>`;
       layerElements.length = 0;
       return [wrapped];

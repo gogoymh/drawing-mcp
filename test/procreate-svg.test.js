@@ -368,3 +368,38 @@ test('global multilingual draw_text: Latin diacritics, CJK, Arabic RTL, Hindi, T
     assert.ok(painted > 80, `pure-JS vector fallback rendered global glyphs (${painted} px)`);
   } finally { cVec.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('save_svg keeps what the raster shows: tapered 2-point strokes swell, a wide glow is not clipped, text hangs from its top in WebKit too', async () => {
+  const dir = tmp(), c = await connect({ env: { DRAWING_MCP_PREVIEW: '0' } });
+  try {
+    txt(await c.call('new_canvas', { width: 240, height: 160, background: '#101828' }));
+    txt(await c.call('add_layer', { name: 'star' }));
+    txt(await c.call('stroke', { brush: 'ink', size: 12, taper: 1, color: '#ffffff', points: [[40, 80], [120, 80]] }));
+    txt(await c.call('add_layer', { name: 'moon' }));
+    txt(await c.call('draw_gradient', { shape: 'ellipse', cx: 190, cy: 40, rx: 8, ry: 8, color: '#ffe9a8' }));
+    txt(await c.call('layer_effect', { effect: 'glow', layer: 'moon', color: '#ffe9a8', size: 10, blur: 18 }));
+    txt(await c.call('add_layer', { name: 'words' }));
+    txt(await c.call('draw_text', { text: 'Top\nSecond', x: 120, y: 100, align: 'center', size: 18, color: '#ffffff' }));
+    const file = join(dir, 'fidelity.svg');
+    txt(await c.call('save_svg', { path: file, mode: 'vector' }));
+    const svg = readFileSync(file, 'utf8');
+
+    // The 80px stroke is a ribbon sampled along its length: at its middle it is as wide as the brush, not a hairline.
+    const ribbon = svg.match(/<g[^>]*id="[^"]*star[^"]*"[^>]*>.*?<path d="([^"]+)"/s)?.[1];
+    assert.ok(ribbon, 'the tapered stroke is a filled ribbon');
+    const ys = [...ribbon.matchAll(/[ML](-?[\d.]+) (-?[\d.]+)/g)].filter((m) => Math.abs(+m[1] - 80) < 6).map((m) => +m[2]);
+    assert.ok(ys.length >= 2 && Math.max(...ys) - Math.min(...ys) > 9, `ribbon is ${(Math.max(...ys) - Math.min(...ys)).toFixed(1)}px wide at its middle`);
+
+    // The glow reaches about 42px from a 16px disc: its filter region is the canvas plus that reach, not a box around the disc.
+    const region = svg.match(/<filter id="[^"]+" filterUnits="userSpaceOnUse" x="(-?\d+)" y="(-?\d+)" width="(\d+)" height="(\d+)">/);
+    assert.ok(region, 'effect filters use a canvas-sized region');
+    const [x, y, w, h] = region.slice(1).map(Number);
+    assert.ok(x <= -30 && y <= -30 && w >= 240 + 60 && h >= 160 + 60, `filter region ${x},${y} ${w}x${h}`);
+    assert.doesNotMatch(svg, /<filter id="[^"]+" x="-25%"/);
+
+    // Every line names its baseline: <text> alone is not enough where dominant-baseline is not inherited.
+    const spans = [...svg.matchAll(/<tspan [^>]*>/g)].map((m) => m[0]);
+    assert.equal(spans.length, 2);
+    for (const s of spans) assert.match(s, /dominant-baseline="hanging"/);
+  } finally { c.close(); rmSync(dir, { recursive: true, force: true }); }
+});
