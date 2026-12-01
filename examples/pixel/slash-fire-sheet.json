@@ -1,0 +1,228 @@
+{
+  "frames": [
+    {
+      "filename": "slash-fire-sheet 0",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 192,
+        "h": 192
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 192,
+        "h": 192
+      },
+      "sourceSize": {
+        "w": 192,
+        "h": 192
+      },
+      "duration": 65
+    },
+    {
+      "filename": "slash-fire-sheet 1",
+      "frame": {
+        "x": 194,
+        "y": 0,
+        "w": 192,
+        "h": 192
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 192,
+        "h": 192
+      },
+      "sourceSize": {
+        "w": 192,
+        "h": 192
+      },
+      "duration": 55
+    },
+    {
+      "filename": "slash-fire-sheet 2",
+      "frame": {
+        "x": 388,
+        "y": 0,
+        "w": 192,
+        "h": 192
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 192,
+        "h": 192
+      },
+      "sourceSize": {
+        "w": 192,
+        "h": 192
+      },
+      "duration": 190
+    },
+    {
+      "filename": "slash-fire-sheet 3",
+      "frame": {
+        "x": 582,
+        "y": 0,
+        "w": 192,
+        "h": 192
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 192,
+        "h": 192
+      },
+      "sourceSize": {
+        "w": 192,
+        "h": 192
+      },
+      "duration": 75
+    },
+    {
+      "filename": "slash-fire-sheet 4",
+      "frame": {
+        "x": 0,
+        "y": 194,
+        "w": 192,
+        "h": 192
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 192,
+        "h": 192
+      },
+      "sourceSize": {
+        "w": 192,
+        "h": 192
+      },
+      "duration": 80
+    },
+    {
+      "filename": "slash-fire-sheet 5",
+      "frame": {
+        "x": 194,
+        "y": 194,
+        "w": 192,
+        "h": 192
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 192,
+        "h": 192
+      },
+      "sourceSize": {
+        "w": 192,
+        "h": 192
+      },
+      "duration": 85
+    },
+    {
+      "filename": "slash-fire-sheet 6",
+      "frame": {
+        "x": 388,
+        "y": 194,
+        "w": 192,
+        "h": 192
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 192,
+        "h": 192
+      },
+      "sourceSize": {
+        "w": 192,
+        "h": 192
+      },
+      "duration": 90
+    },
+    {
+      "filename": "slash-fire-sheet 7",
+      "frame": {
+        "x": 582,
+        "y": 194,
+        "w": 192,
+        "h": 192
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 192,
+        "h": 192
+      },
+      "sourceSize": {
+        "w": 192,
+        "h": 192
+      },
+      "duration": 110
+    }
+  ],
+  "meta": {
+    "app": "drawing-mcp",
+    "version": "1.0",
+    "image": "slash-fire-sheet.png",
+    "format": "RGBA8888",
+    "size": {
+      "w": 774,
+      "h": 386
+    },
+    "scale": "3",
+    "fps": 12,
+    "loop": true,
+    "columns": 4,
+    "rows": 2,
+    "frameSize": {
+      "w": 192,
+      "h": 192
+    },
+    "sourceFrameSize": {
+      "w": 64,
+      "h": 64
+    },
+    "padding": 2,
+    "pivot": [
+      63,
+      150
+    ],
+    "frameTags": [
+      {
+        "name": "windup",
+        "from": 0,
+        "to": 1,
+        "direction": "forward"
+      },
+      {
+        "name": "impact",
+        "from": 2,
+        "to": 3,
+        "direction": "forward"
+      },
+      {
+        "name": "dissipate",
+        "from": 4,
+        "to": 7,
+        "direction": "forward"
+      }
+    ]
+  }
+}

@@ -6,4 +6,5 @@ node_modules/
 !examples/hard/*.png
 !examples/emoticon/*.png
 !examples/showcase/*.png
+!examples/pixel/*.png
 bench/results/

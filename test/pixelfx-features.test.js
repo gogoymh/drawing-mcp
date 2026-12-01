@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { inflateSync } from 'node:zlib';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
 import { connect } from './client.js';
 import { decodePNG } from '../src/png.js';
 import { decodeGIF } from './gifdecode.js';
@@ -316,4 +319,58 @@ test('pixel workflow: crisp pixel outline, nearest integer resize, and per-frame
     c.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('README embeds pixel art VFX GIFs, sprite sheet + Aseprite JSON, and Bayer dither/ramp showcase', () => {
+  const md = readFileSync(join(ROOT, 'README.md'), 'utf8');
+  const a = md.indexOf('<!-- pixel:start -->'), b = md.indexOf('<!-- pixel:end -->');
+  assert.ok(a > 0 && b > a, 'README contains pixel showcase block');
+  const block = md.slice(a, b);
+
+  for (const rel of [
+    'examples/pixel/slash-fire.gif',
+    'examples/pixel/slash-ice.gif',
+    'examples/pixel/slash-arcane.gif',
+    'examples/pixel/slash-fire-sheet.png',
+    'examples/pixel/slash-fire-sheet.json',
+    'examples/pixel/dither-ramps.png',
+  ]) {
+    assert.ok(block.includes(rel) && existsSync(join(ROOT, rel)), `README references existing ${rel}`);
+  }
+
+  const fireGif = decodeGIF(readFileSync(join(ROOT, 'examples/pixel/slash-fire.gif')));
+  const iceGif = decodeGIF(readFileSync(join(ROOT, 'examples/pixel/slash-ice.gif')));
+  const arcGif = decodeGIF(readFileSync(join(ROOT, 'examples/pixel/slash-arcane.gif')));
+  assert.equal(fireGif.frames.length, 8);
+  assert.equal(iceGif.frames.length, 8);
+  assert.equal(arcGif.frames.length, 8);
+  assert.ok(new Set(fireGif.frames.map((f) => f.delay)).size >= 3, 'fire VFX GIF preserves per-frame hit-stop durationMs');
+
+  const avgBrightRGB = (g) => {
+    let r = 0, gr = 0, b = 0, n = 0;
+    for (const f of g.frames) {
+      for (let i = 0; i < f.rgb.length; i += 3) {
+        if (f.rgb[i] + f.rgb[i + 1] + f.rgb[i + 2] > 90) {
+          r += f.rgb[i]; gr += f.rgb[i + 1]; b += f.rgb[i + 2]; n++;
+        }
+      }
+    }
+    return [r / n, gr / n, b / n];
+  };
+  const [fr, , fb] = avgBrightRGB(fireGif);
+  const [ir, , ib] = avgBrightRGB(iceGif);
+  const [, ag, ab] = avgBrightRGB(arcGif);
+  assert.ok(fr > fb + 40, 'fire GIF is predominantly warm red/gold');
+  assert.ok(ib > ir + 40, 'ice GIF is predominantly cool blue/cyan');
+  assert.ok(ab > ag + 30, 'arcane GIF is predominantly violet/magenta');
+
+  const sheetPng = decodePNG(readFileSync(join(ROOT, 'examples/pixel/slash-fire-sheet.png')));
+  const sheetJson = JSON.parse(readFileSync(join(ROOT, 'examples/pixel/slash-fire-sheet.json'), 'utf8'));
+  assert.equal(sheetPng.width, sheetJson.meta.size.w);
+  assert.equal(sheetPng.height, sheetJson.meta.size.h);
+  assert.equal(sheetJson.frames.length, 8);
+  assert.ok(sheetJson.meta.frameTags.length >= 3);
+
+  const ditherCard = decodePNG(readFileSync(join(ROOT, 'examples/pixel/dither-ramps.png')));
+  assert.ok(ditherCard.width >= 512 && ditherCard.height >= 300);
 });
