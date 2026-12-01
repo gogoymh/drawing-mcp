@@ -11,7 +11,7 @@
 <!-- hard:end -->
 
 Layers, pressure, a palette and undo — the same tools people draw with.<br>
-Watch it paint stroke by stroke, then export PNG, SVG, stickers or video.
+Watch it paint stroke by stroke, then export PNG, SVG, sprite sheets, stickers or video.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-2563eb.svg?style=flat-square)](LICENSE)
 [![Node.js >= 18](https://img.shields.io/badge/Node.js-%E2%89%A5%2018-16a34a?style=flat-square&logo=node.js&logoColor=white)](package.json)
@@ -36,6 +36,7 @@ When people draw, they don't get the picture in one go. They sketch, block in co
 | **🖌️ Real Studio Brushes &amp; Pressure** | 25 painterly brushes (`ink`, `oil`, `watercolor`, `charcoal`, `neon`, `smudge`…) with `[x, y, pressure]` curves and symmetry guides. Shapes are painted by hand, not stamped. |
 | **👀 Live Preview &amp; Visual Feedback** | Every stroke streams live to a browser canvas over SSE. Click a spot or drag a box to leave feedback; the agent fixes it and returns before/after crops. |
 | **📐 Pure Vector SVG &amp; Global Text** | Export layered, zero-raster scalable SVGs (`save_svg`, live `/canvas.svg`) and render typography in **any script** — Latin, CJK, Arabic/RTL, Hindi, Thai, Cyrillic, Greek &amp; Emoji. |
+| **👾 Pixel Art, Dithering &amp; Sprite Sheets** | Ordered Bayer dithering (`bayer2`/`bayer4`/`bayer8`), 28 hue-shifted pixel ramps (`fire`, `ice`, `arcane`, `gameboy`…), crisp 1px outlines, `remapPalette` recoloring, hit-stop `durationMs`, and Aseprite JSON sprite sheets (`save_spritesheet`). |
 | **🎬 Frame Animation &amp; 2K Video** | Build multi-layer animations with `tween_frames`, onion skinning, and `allFrames` effects. Export transparent WebP/APNG stickers, looping GIFs, or 2K H.264 MP4 shorts. |
 | **⚡ Zero Runtime Dependencies** | Plain ES modules on Node ≥ 18 with pure-JS PNG, APNG, GIF &amp; SVG encoders. Only optional `ffmpeg` (MP4) and `img2webp` (WebP). |
 | **🔌 Works With Any MCP Client** | Plug into Claude, Codex, Antigravity, Grok, Muse, OpenClaw, Hermes, Cursor, or any other Model Context Protocol host. |
@@ -144,7 +145,26 @@ Every artwork below was **painted directly by an agent through `drawing-mcp` too
 </table>
 <!-- anime:end -->
 
-### 5. `256×256` Quick Gallery
+### 5. Pixel Art VFX, Sprite Sheets &amp; Palette Recoloring (`save_spritesheet`)
+
+> [!TIP]
+> **Prompts used**
+> - **Elemental Sword Slash VFX (`save_spritesheet` + `remapPalette`):** *"Paint a 64×64 8-frame pixel-art sword slash VFX using the `fire` color ramp, `bayer4` radial glow, a 4-way crisp 1px outline, and a 190 ms impact hit-stop — export a 4×2 sprite sheet + Aseprite JSON atlas, then recolor all frames into `ice` and `arcane` variants."*
+> - **Bayer Dithering &amp; Color Ramps (`draw_gradient` + `manage_palette`):** *"Design a pixel studio reference card comparing `bayer2`, `bayer4` & `bayer8` ordered dithering, preset & auto hue-shifted color ramps, and 4-way vs 8-way crisp pixel outlines."*
+
+<!-- pixel:start -->
+| Fire Slash (`fire` ramp) | Ice Recolor (`remapPalette: "ice"`) | Arcane Recolor (`remapPalette: "arcane"`) |
+|:---:|:---:|:---:|
+| <img src="examples/pixel/slash-fire.gif" width="220" alt="Pixel-art fiery crescent sword slash VFX with Bayer dithering and hit-stop timing"><br>**Fire Slash** · 8 frames · 190 ms hit-stop · <a href="examples/pixel/slash-fire.gif">gif</a> | <img src="examples/pixel/slash-ice.gif" width="220" alt="Pixel-art frost sword slash VFX recolored across all frames with remapPalette ice and bayer4 dithering"><br>**Ice Variant** · 1-call `allFrames` remap · <a href="examples/pixel/slash-ice.gif">gif</a> | <img src="examples/pixel/slash-arcane.gif" width="220" alt="Pixel-art arcane sword slash VFX recolored across all frames with remapPalette arcane and bayer4 dithering"><br>**Arcane Variant** · 1-call `allFrames` remap · <a href="examples/pixel/slash-arcane.gif">gif</a> |
+
+| Packed Sprite Sheet + Aseprite JSON (`save_spritesheet`) | Bayer Dithering, Hue-Shifted Ramps &amp; Crisp Outlines |
+|:---:|:---:|
+| <a href="examples/pixel/slash-fire-sheet.png"><img src="examples/pixel/slash-fire-sheet.png" width="380" alt="8-frame 4x2 nearest-neighbor pixel-art sword slash sprite sheet"></a><br>**4×2 Nearest-Neighbor Sprite Sheet** · `frameTags` (`windup`, `impact`, `dissipate`) · `pivot`<br><a href="examples/pixel/slash-fire-sheet.png">slash-fire-sheet.png</a> · <a href="examples/pixel/slash-fire-sheet.json">slash-fire-sheet.json</a> | <a href="examples/pixel/dither-ramps.png"><img src="examples/pixel/dither-ramps.png" width="380" alt="Pixel studio reference showing bayer2, bayer4, bayer8 dithering, hue-shifted color ramps, and 4-way vs 8-way crisp outlines"></a><br>**Pixel Studio Kit** · `bayer2` / `bayer4` / `bayer8` · 28 ramps + auto hue-shift · `crisp` 4w/8w<br><a href="examples/pixel/dither-ramps.png">dither-ramps.png</a> |
+
+<p align="center">64×64 native pixel art upscaled with integer <code>nearest</code> · ready for Godot, Unity, Phaser, GameMaker &amp; PixiJS</p>
+<!-- pixel:end -->
+
+### 6. `256×256` Quick Gallery
 
 <!-- examples:start -->
 <p align="center"><img src="examples/timelapse.gif" alt="Timelapse of 9 256x256 drawings, each painted stroke by stroke by an agent"></p>
@@ -163,7 +183,7 @@ flowchart LR
     S -- "Live SSE updates + /canvas.svg" --> P["Browser Live Preview"]
     P -- "Click / drag box comments" --> F["get_feedback / resolve_feedback"]
     F --> A
-    S -- "PNG · SVG · WebP · APNG · GIF · 2K MP4" --> O["Finished Artwork"]
+    S -- "PNG · SVG · Sprite Sheet · WebP · GIF · MP4" --> O["Finished Artwork"]
 ```
 
 1. **Set the stage.** `new_canvas` never stops to ask: leave out the size and it opens a 512×512 canvas.
@@ -171,7 +191,7 @@ flowchart LR
 3. **Paint in layers.** Background, rough forms, details, and lighting — with 25 brushes, pressure curves, symmetry guides, alpha lock, clipping masks, and 17 blend modes.
 4. **Critique &amp; refine.** `view_canvas` returns a PNG (with optional `crop`, `grid`, `guides`, `onionSkin`, or `sheet`) so the agent inspects its own work and refines with `erase`, `adjust_layer`, `undo` / `redo`.
 5. **Point &amp; collaborate.** Click a spot or drag a box on the live preview to leave a comment. The agent reads it with `get_feedback`, fixes it, and resolves it with `resolve_feedback` — complete with before/after crops and a **Reopen** flow.
-6. **Export anywhere.** `save_canvas` (PNG), `save_svg` (layered scalable SVG), `save_animation` (WebP / APNG / GIF), `save_video` (H.264 MP4), or `save_timelapse` (GIF).
+6. **Export anywhere.** `save_canvas` (PNG), `save_svg` (layered scalable SVG), `save_spritesheet` (PNG + Aseprite JSON atlas), `save_animation` (WebP / APNG / GIF), `save_video` (H.264 MP4), or `save_timelapse` (GIF).
 
 ### Live preview &amp; environment variables
 
