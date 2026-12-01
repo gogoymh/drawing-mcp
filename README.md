@@ -11,12 +11,12 @@
 <!-- hard:end -->
 
 Layers, pressure, a palette and undo — the same tools people draw with.<br>
-Watch it paint stroke by stroke, then export PNG, SVG, sprite sheets, stickers or video.
+Watch it paint stroke by stroke, then export PNG, SVG, stickers or video.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-2563eb.svg?style=flat-square)](LICENSE)
 [![Node.js >= 18](https://img.shields.io/badge/Node.js-%E2%89%A5%2018-16a34a?style=flat-square&logo=node.js&logoColor=white)](package.json)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0-0d9488?style=flat-square)](package.json)
-[![MCP Tools](https://img.shields.io/badge/MCP-46%20Tools-7c3aed?style=flat-square)](#tools)
+[![MCP Tools](https://img.shields.io/badge/MCP-49%20Tools-7c3aed?style=flat-square)](#tools)
 [![Brushes](https://img.shields.io/badge/Brushes-25-ea580c?style=flat-square)](#brushes)
 
 **Works with** Claude · Codex · Antigravity · Grok · Muse · OpenClaw · Hermes — and any MCP client
@@ -36,8 +36,8 @@ When people draw, they don't get the picture in one go. They sketch, block in co
 | **🖌️ Real Studio Brushes &amp; Pressure** | 25 painterly brushes (`ink`, `oil`, `watercolor`, `charcoal`, `neon`, `smudge`…) with `[x, y, pressure]` curves and symmetry guides. Shapes are painted by hand, not stamped. |
 | **👀 Live Preview &amp; Visual Feedback** | Every stroke streams live to a browser canvas over SSE. Click a spot or drag a box to leave feedback; the agent fixes it and returns before/after crops. |
 | **📐 Pure Vector SVG &amp; Global Text** | Export layered, zero-raster scalable SVGs (`save_svg`, live `/canvas.svg`) and render typography in **any script** — Latin, CJK, Arabic/RTL, Hindi, Thai, Cyrillic, Greek &amp; Emoji. |
-| **👾 Pixel Art, Dithering &amp; Sprite Sheets** | Ordered Bayer dithering (`bayer2`/`bayer4`/`bayer8`), 28 hue-shifted pixel ramps (`fire`, `ice`, `arcane`, `gameboy`…), crisp 1px outlines, `remapPalette` recoloring, hit-stop `durationMs`, and Aseprite JSON sprite sheets (`save_spritesheet`). |
-| **🎬 Frame Animation &amp; 2K Video** | Build multi-layer animations with `tween_frames`, onion skinning, and `allFrames` effects. Export transparent WebP/APNG stickers, looping GIFs, or 2K H.264 MP4 shorts. |
+| **✨ Lighting, Textures &amp; 3D Pose Guides** | Paint luminous additive glows, beams, halos &amp; lens flares (`draw_light`), FBM organic textures (`draw_texture`), seeded petals/snow/rain/bokeh/branches (`draw_scatter`), and 3D-to-2D articulated character mannequin guides (`set_pose_guide`). |
+| **🎬 Frame Animation &amp; 2K Video** | Build multi-layer animations with `tween_frames` (punchy easings, motion trails, camera shake), per-frame `durationMs` holds, onion skinning, and `allFrames` effects. Export transparent WebP/APNG stickers, looping GIFs, or 2K H.264 MP4 shorts. |
 | **⚡ Zero Runtime Dependencies** | Plain ES modules on Node ≥ 18 with pure-JS PNG, APNG, GIF &amp; SVG encoders. Only optional `ffmpeg` (MP4) and `img2webp` (WebP). |
 | **🔌 Works With Any MCP Client** | Plug into Claude, Codex, Antigravity, Grok, Muse, OpenClaw, Hermes, Cursor, or any other Model Context Protocol host. |
 
@@ -145,26 +145,7 @@ Every artwork below was **painted directly by an agent through `drawing-mcp` too
 </table>
 <!-- anime:end -->
 
-### 5. Pixel Art VFX, Sprite Sheets &amp; Palette Recoloring (`save_spritesheet`)
-
-> [!TIP]
-> **Prompts used**
-> - **Elemental Sword Slash VFX (`save_spritesheet` + `remapPalette`):** *"Paint a 64×64 8-frame pixel-art sword slash VFX using the `fire` color ramp, `bayer4` radial glow, a 4-way crisp 1px outline, and a 190 ms impact hit-stop — export a 4×2 sprite sheet + Aseprite JSON atlas, then recolor all frames into `ice` and `arcane` variants."*
-> - **Bayer Dithering &amp; Color Ramps (`draw_gradient` + `manage_palette`):** *"Design a pixel studio reference card comparing `bayer2`, `bayer4` & `bayer8` ordered dithering, preset & auto hue-shifted color ramps, and 4-way vs 8-way crisp pixel outlines."*
-
-<!-- pixel:start -->
-| Fire Slash (`fire` ramp) | Ice Recolor (`remapPalette: "ice"`) | Arcane Recolor (`remapPalette: "arcane"`) |
-|:---:|:---:|:---:|
-| <img src="examples/pixel/slash-fire.gif" width="220" alt="Pixel-art fiery crescent sword slash VFX with Bayer dithering and hit-stop timing"><br>**Fire Slash** · 8 frames · 190 ms hit-stop · <a href="examples/pixel/slash-fire.gif">gif</a> | <img src="examples/pixel/slash-ice.gif" width="220" alt="Pixel-art frost sword slash VFX recolored across all frames with remapPalette ice and bayer4 dithering"><br>**Ice Variant** · 1-call `allFrames` remap · <a href="examples/pixel/slash-ice.gif">gif</a> | <img src="examples/pixel/slash-arcane.gif" width="220" alt="Pixel-art arcane sword slash VFX recolored across all frames with remapPalette arcane and bayer4 dithering"><br>**Arcane Variant** · 1-call `allFrames` remap · <a href="examples/pixel/slash-arcane.gif">gif</a> |
-
-| Packed Sprite Sheet + Aseprite JSON (`save_spritesheet`) | Bayer Dithering, Hue-Shifted Ramps &amp; Crisp Outlines |
-|:---:|:---:|
-| <a href="examples/pixel/slash-fire-sheet.png"><img src="examples/pixel/slash-fire-sheet.png" width="380" alt="8-frame 4x2 nearest-neighbor pixel-art sword slash sprite sheet"></a><br>**4×2 Nearest-Neighbor Sprite Sheet** · `frameTags` (`windup`, `impact`, `dissipate`) · `pivot`<br><a href="examples/pixel/slash-fire-sheet.png">slash-fire-sheet.png</a> · <a href="examples/pixel/slash-fire-sheet.json">slash-fire-sheet.json</a> | <a href="examples/pixel/dither-ramps.png"><img src="examples/pixel/dither-ramps.png" width="380" alt="Pixel studio reference showing bayer2, bayer4, bayer8 dithering, hue-shifted color ramps, and 4-way vs 8-way crisp outlines"></a><br>**Pixel Studio Kit** · `bayer2` / `bayer4` / `bayer8` · 28 ramps + auto hue-shift · `crisp` 4w/8w<br><a href="examples/pixel/dither-ramps.png">dither-ramps.png</a> |
-
-<p align="center">64×64 native pixel art upscaled with integer <code>nearest</code> · ready for Godot, Unity, Phaser, GameMaker &amp; PixiJS</p>
-<!-- pixel:end -->
-
-### 6. `256×256` Quick Gallery
+### 5. `256×256` Quick Gallery
 
 <!-- examples:start -->
 <p align="center"><img src="examples/timelapse.gif" alt="Timelapse of 9 256x256 drawings, each painted stroke by stroke by an agent"></p>
@@ -183,15 +164,15 @@ flowchart LR
     S -- "Live SSE updates + /canvas.svg" --> P["Browser Live Preview"]
     P -- "Click / drag box comments" --> F["get_feedback / resolve_feedback"]
     F --> A
-    S -- "PNG · SVG · Sprite Sheet · WebP · GIF · MP4" --> O["Finished Artwork"]
+    S -- "PNG · SVG · WebP · APNG · GIF · 2K MP4" --> O["Finished Artwork"]
 ```
 
 1. **Set the stage.** `new_canvas` never stops to ask: leave out the size and it opens a 512×512 canvas.
 2. **Watch live.** `new_canvas` returns a local browser URL (`http://127.0.0.1:<port>/`) showing every stroke over SSE, the layer stack, active brush, and live `/canvas.svg`.
-3. **Paint in layers.** Background, rough forms, details, and lighting — with 25 brushes, pressure curves, symmetry guides, alpha lock, clipping masks, and 17 blend modes.
+3. **Paint in layers.** Background, rough forms, details, and lighting — with 25 brushes, pressure curves, symmetry &amp; 3D pose guides, additive lighting, procedural textures, seeded scatter, alpha lock, clipping masks, and 17 blend modes.
 4. **Critique &amp; refine.** `view_canvas` returns a PNG (with optional `crop`, `grid`, `guides`, `onionSkin`, or `sheet`) so the agent inspects its own work and refines with `erase`, `adjust_layer`, `undo` / `redo`.
 5. **Point &amp; collaborate.** Click a spot or drag a box on the live preview to leave a comment. The agent reads it with `get_feedback`, fixes it, and resolves it with `resolve_feedback` — complete with before/after crops and a **Reopen** flow.
-6. **Export anywhere.** `save_canvas` (PNG), `save_svg` (layered scalable SVG), `save_spritesheet` (PNG + Aseprite JSON atlas), `save_animation` (WebP / APNG / GIF), `save_video` (H.264 MP4), or `save_timelapse` (GIF).
+6. **Export anywhere.** `save_canvas` (PNG), `save_svg` (layered scalable SVG), `save_animation` (WebP / APNG / GIF), `save_video` (H.264 MP4), or `save_timelapse` (GIF).
 
 ### Live preview &amp; environment variables
 
@@ -269,39 +250,43 @@ flowchart LR
 
 ## Tools
 
-46 focused MCP tools covering the complete digital painting, pixel art, animation, collaboration, and export workflow.
+49 focused MCP tools covering the complete digital painting, lighting, procedural atmosphere, animation, collaboration, and export workflow.
 
 | Category | Tools |
 |---|---|
 | **Canvas &amp; Animation** | `new_canvas` · `load_image` · `transform_canvas` · `new_animation` · `select_frame` · `next_frame` · `tween_frames` · `batch` |
-| **Brushes, Guides &amp; Color** | `stroke` · `draw_gradient` · `draw_text` · `fill` · `erase` · `select_brush` · `select_color` · `pick_color` · `get_palette` · `manage_palette` · `set_symmetry` · `set_selection` |
+| **Brushes, Lighting, Atmosphere &amp; Guides** | `stroke` · `draw_gradient` · `draw_light` · `draw_texture` · `draw_scatter` · `draw_text` · `fill` · `erase` · `select_brush` · `select_color` · `pick_color` · `get_palette` · `manage_palette` · `set_symmetry` · `set_pose_guide` · `set_selection` |
 | **Layers &amp; Adjustments** | `add_layer` · `set_layer` · `select_layer` · `list_layers` · `get_layer` · `move_layer` · `duplicate_layer` · `copy_layer` · `transform_layer` · `merge_layers` · `delete_layer` · `layer_effect` · `adjust_layer` · `get_pixel` · `undo` · `redo` |
 | **Inspect &amp; Feedback** | `view_canvas` · `get_feedback` · `resolve_feedback` |
-| **Export** | `save_canvas` · `save_svg` · `save_frames` · `save_spritesheet` · `save_animation` · `save_video` · `save_timelapse` |
+| **Export** | `save_canvas` · `save_svg` · `save_frames` · `save_animation` · `save_video` · `save_timelapse` |
 
 <details>
-<summary><b>📖 Full 46-tool reference</b></summary>
+<summary><b>📖 Full 49-tool reference</b></summary>
 
 <br>
 
 | Tool | What it does |
 |---|---|
-| `new_canvas` / `load_image` | Create an empty RGBA canvas (asks the user if size or subject is missing) / load an existing PNG as a canvas or layer |
-| `transform_canvas` | Canvas actions: `flip` horizontal/vertical, `rotate` 90/180/270°, `crop`, or `resize` (`scale` artwork with `bilinear` or pixel-art `nearest`, or `canvas` bounds) |
+| `new_canvas` / `load_image` | Create an empty RGBA canvas (defaults to 512×512) / load an existing PNG as a canvas or layer |
+| `transform_canvas` | Canvas actions: `flip` horizontal/vertical, `rotate` 90/180/270°, `crop`, or `resize` (`scale` artwork or `canvas` bounds) |
 | `new_animation` | Frame-by-frame mode: e.g. 24 or 30 frames at 12–30 fps, each frame its own layered canvas |
-| `select_frame` / `next_frame` | Switch to a frame (`copyFrom`, `clearLayers`, per-frame `durationMs` hit-stop holds) / advance to the next frame carrying unchanged layers forward |
-| `tween_frames` | Interpolate a layer across `startFrame..endFrame` with `linear`, `ease_in`, `ease_out`, `ease_in_out`, `ping_pong` or `sine` (`seamless`, `wrap`) |
+| `select_frame` / `next_frame` | Switch to a frame (`copyFrom`, `clearLayers`, per-frame `durationMs` hold timing) / advance to the next frame carrying unchanged layers forward |
+| `tween_frames` | Interpolate a layer across `startFrame..endFrame` with expressive easings (`ease_out_quart`, `ease_out_expo`, `ease_out_back`, `ease_out_bounce`, `bump`, `ping_pong`, `sine`), optional fading motion `trail` afterimages, and deterministic camera `shake` (`seamless`, `wrap`) |
 | `batch` | Run many drawing, layer or frame steps in one call to cut round-trips |
-| `get_palette` / `manage_palette` | Inspect brushes/state; save custom named swatches, mix colors, generate color harmonies, and load or generate curated hue-shifted pixel art color ramps (`fire`, `ice`, `arcane`, `gold`, `gameboy`, …) |
+| `get_palette` / `manage_palette` | Inspect brushes/state; save custom named swatches, mix colors, generate painter color harmonies (`shading`, `hue_shifted`, `complementary`, …), and load curated shading &amp; lighting color ramps (`fire`, `sunset`, `ice`, `sakura`, `twilight`, `skin_warm`, …) |
 | `select_brush` / `select_color` / `pick_color` | Choose default brush/color, or eyedropper-sample `(x, y)` (with optional radius average) from the canvas or a layer |
 | `set_symmetry` | Symmetry guide (`vertical`, `horizontal`, `quadrant`, `radial` + kaleidoscope `mirror`) |
+| `set_pose_guide` | 3D-to-2D articulated character mannequin &amp; proportion guide (`realistic`, `anime`, `chibi`, 10 poses, `yaw`, `lean`, `crouch`, 2-bone IK hand/foot targets); returns projected 2D joint coordinates, overlays in `view_canvas({ guides: true })`, or stamps onto a draft layer |
 | `set_selection` | Selection mask (`shape`, `fromLayer`, `magicWand`, `feather`, `add`/`subtract`/`intersect`, `invert`, `clear`) |
 | `stroke` | Drag a brush through `[x, y]` or pressure-sensitive `[x, y, pressure]` points (`smooth` splines, `closed` loops, `quadratic`/`cubic` Beziers, multi-stroke batches) |
-| `draw_gradient` | Multi-stop `linear` or `radial` gradient across the canvas or clipped inside a region, with optional ordered Bayer `dither` (`bayer2`/`bayer4`/`bayer8`) and `steps` |
+| `draw_gradient` | Multi-stop smooth `linear` or `radial` gradient across the canvas or clipped inside a shape |
+| `draw_light` | Luminous painterly lighting (`pool`, `beam`, `ring`, `sparkle`, `flare`) with `add`/`screen`/`normal` blending, symmetry, and selection support |
+| `draw_texture` | Deterministic FBM procedural organic textures (`clouds`, `watercolor`, `grain`, `wood`, `marble`, `foliage`, `ripples`) with optional `tileable` seamless wrapping and `shape` clipping |
+| `draw_scatter` | Deterministic seeded organic scatter &amp; branching (`petals`, `leaves`, `snow`, `rain`, `sparks`, `bubbles`, `stars`, `bokeh`, `dust`, `branch` lightning/twigs/cracks) |
 | `draw_text` | Global Unicode typography — renders any language &amp; script (Latin, CJK, Arabic/RTL, Indic, Thai, Cyrillic, Greek, Emoji) with `sans`, `round`, `bold`, `serif`, `mono`, `pixel`, custom `fontFamily`, alignment, wrapping, rotation, and sticker `outlineColor` |
 | `fill` | Paint bucket with tolerance, `referenceLayer` / `sampleAll` lineart coloring, and `expand` anti-alias gap fill |
 | `erase` | Erase a path (`smooth`/`curve`/pressure), a shape, or a whole layer in one call; the selected brush and color stay |
-| `layer_effect` / `adjust_layer` | Euclidean or `crisp` pixel-perfect `outline`, `shadow`, `glow` (`allFrames: true`); adjustments (`hue`, `saturation`, `lightness`, `brightness`, `contrast`, `temperature`, Gaussian `blur`, `noise`, `grayscale`, `invert`, `posterize`, `remapPalette`, `quantizePalette`, Bayer `dither`, `allFrames`) |
+| `layer_effect` / `adjust_layer` | Euclidean sticker `outline`, drop `shadow`, and outer `glow` (`allFrames: true`); adjustments (`hue`, `saturation`, `lightness`, `brightness`, `contrast`, `temperature`, Gaussian `blur`, `noise`, `grayscale`, `invert`, `posterize`, smooth `gradientMap`, `allFrames`) |
 | `get_pixel` | Read one RGBA pixel of the picture or of one layer |
 | `add_layer` / `set_layer` | Add or update layers: visibility, opacity, rename, 17 `blendMode`s (`normal`, `multiply`, `screen`, `overlay`, `add`, `darken`, `lighten`, `color_dodge`, `color_burn`, `soft_light`, `hard_light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`), `alphaLock`, `clipToBelow` |
 | `move_layer` / `duplicate_layer` | Reorder layers (`up`, `down`, `top`, `bottom`, `above`, `below`, index) / duplicate a layer with pixels, vector ops, and flags |
@@ -309,9 +294,9 @@ flowchart LR
 | `copy_layer` / `transform_layer` | Copy layers across frames / shift, scale, `flipX`/`flipY`, rotate or edge-wrap held strokes without blur |
 | `merge_layers` / `delete_layer` | Merge down (`all: true` to flatten) / drop a layer |
 | `undo` / `redo` | Step backward or forward (up to 30 levels, layer &amp; canvas actions included) |
-| `view_canvas` | View picture or one layer as PNG, with `crop` zoom, coordinate `grid`, symmetry/selection `guides`, animation `onionSkin`, or multi-frame `sheet` |
+| `view_canvas` | View picture or one layer as PNG, with `crop` zoom, coordinate `grid`, symmetry/selection/pose `guides`, animation `onionSkin`, or multi-frame `sheet` |
 | `save_canvas` / `save_svg` | Write flattened PNG (or `.svg` automatically) / export scalable layered vector SVG (`mode: auto|vector|raster`, `textAsPath`, `animated` CSS keyframes) |
-| `save_frames` / `save_spritesheet` / `save_animation` | Write numbered RGBA PNGs / integer-scaled sprite sheet PNG + Aseprite JSON atlas / animated WebP (`.webp`), looping APNG (`.png`), or animated GIF (`.gif`) |
+| `save_frames` / `save_animation` | Write numbered RGBA PNGs / animated WebP (`.webp`), looping APNG (`.png`), or animated GIF (`.gif`) |
 | `save_video` | Write the animation as an H.264 MP4 for Shorts, Reels and TikTok (`loops`, `scale`, `background`, optional `audio` muxing; needs `ffmpeg`) |
 | `save_timelapse` | Write the whole process, blank canvas to last stroke, as an animated GIF |
 | `get_feedback` | Read the user's preview comments with their coordinates, plus the canvas with each spot outlined |

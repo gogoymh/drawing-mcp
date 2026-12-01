@@ -57,8 +57,6 @@ function isVectorLayer(layer) {
   for (const op of ops) {
     if (op.type === 'fill') return false;
     if (op.type === 'stroke' && op.brush?.mode) return false; // smudge/blur read underlying pixels
-    if (op.type === 'gradient' && ((op.dither && op.dither !== 'none') || (op.steps && op.steps >= 2))) return false;
-    if (op.type === 'effect' && op.crisp) return false;
   }
   return true;
 }

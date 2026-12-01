@@ -87,69 +87,30 @@ export function mixColors(c1, c2, ratio = 0.5) {
 
 export const HARMONY_SCHEMES = ['complementary', 'analogous', 'triadic', 'split_complementary', 'tetradic', 'monochromatic', 'shading', 'hue_shifted'];
 
-export const DITHER_MODES = ['none', 'bayer2', 'bayer4', 'bayer8'];
-
-const BAYER2 = [0, 2, 3, 1].map((v) => (v + 0.5) / 4);
-const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16);
-const BAYER8 = [
-  0, 32, 8, 40, 2, 34, 10, 42,
-  48, 16, 56, 24, 50, 18, 58, 26,
-  12, 44, 4, 36, 14, 46, 6, 38,
-  60, 28, 52, 20, 62, 30, 54, 22,
-  3, 35, 11, 43, 1, 33, 9, 41,
-  51, 19, 59, 27, 49, 17, 57, 25,
-  15, 47, 7, 39, 13, 45, 5, 37,
-  63, 31, 55, 23, 61, 29, 53, 21,
-].map((v) => (v + 0.5) / 64);
-
-/** Normalize dither option (false/null/'none' -> 'none', true -> 'bayer4', or 'bayer2'|'bayer4'|'bayer8'). */
-export function resolveDitherMode(dither) {
-  if (dither == null || dither === false || dither === 'none') return 'none';
-  if (dither === true) return 'bayer4';
-  const m = String(dither).trim().toLowerCase();
-  if (!DITHER_MODES.includes(m)) {
-    throw new Error(`Unknown dither mode "${dither}". Choose one of: ${DITHER_MODES.join(', ')}`);
-  }
-  return m;
-}
-
-/** Ordered Bayer threshold in (0, 1) for pixel (x, y). */
-export function bayerThreshold(x, y, mode = 'bayer4') {
-  if (mode === 'bayer2') return BAYER2[((y & 1) << 1) | (x & 1)];
-  if (mode === 'bayer8') return BAYER8[((y & 7) << 3) | (x & 7)];
-  return BAYER4[((y & 3) << 2) | (x & 3)];
-}
-
-/** Curated dark-to-bright hue-shifted pixel art color ramps (adapted from pixelfx's MIT palette concepts). */
+/** Curated dark-to-bright painterly shading & color-grading ramps (cool shadows -> rich midtones -> warm/bright highlights). */
 export const COLOR_RAMPS = {
   fire: ['#1f0b10', '#4a1118', '#8c1d1c', '#cc3a1a', '#f2701f', '#ffae35', '#ffe27a', '#fff8d6'],
   ember: ['#1a0a0e', '#3d1012', '#701a14', '#a8301a', '#e0561e', '#ff8a2a', '#ffc46a'],
-  lava: ['#14060a', '#380a10', '#6e1210', '#ac2410', '#e8501a', '#ff8c2a', '#ffd25a'],
-  smoke: ['#0e0c12', '#1d1a22', '#2e2a35', '#433e4b', '#5c5664', '#7b7484', '#a39cab'],
-  dust: ['#1c1610', '#33281c', '#4f3f2c', '#6e5a40', '#927a58', '#b89f78', '#dcc8a2'],
+  sunset: ['#1d1135', '#511845', '#900c3f', '#c70039', '#f95738', '#ff9f1c', '#ffe699'],
   ice: ['#0c1430', '#162c5c', '#1f4f94', '#2f7fcc', '#58b4ec', '#9bdcff', '#d8f4ff', '#ffffff'],
   water: ['#081830', '#0e2e5a', '#14508c', '#1c76bc', '#36a2e0', '#78ccf4', '#c4ecff', '#ffffff'],
+  ocean: ['#041527', '#08314d', '#0f5b78', '#1d8a99', '#49b6b2', '#9be0d3', '#e4faf6'],
   electric: ['#0a0f2e', '#172a78', '#2550d0', '#3f8cff', '#7cc8ff', '#c8f0ff', '#ffffff'],
-  volt: ['#24160a', '#5e3a0c', '#a8680f', '#e8a218', '#ffd23c', '#fff08a', '#ffffff'],
-  poison: ['#0d1a0c', '#173a14', '#265e18', '#3f8a1e', '#6cb82a', '#a8e04a', '#e0ff8a'],
   holy: ['#2a1c08', '#5a3e10', '#9a6c18', '#d8a428', '#ffd84a', '#fff09a', '#fffbe6', '#ffffff'],
-  heal: ['#08201a', '#0f3f2c', '#17663e', '#24924e', '#3ec466', '#7ee88a', '#c8ffc4', '#ffffff'],
   arcane: ['#140a26', '#2b1252', '#481c88', '#6b2cc0', '#9a48ec', '#c684ff', '#ecc8ff', '#ffffff'],
   shadow: ['#050308', '#0f0a18', '#1c1230', '#2c1a4a', '#432468', '#5e3290', '#8048b8', '#a970e0'],
-  blood: ['#14040a', '#3a0a14', '#6a101c', '#a01824', '#d42a30', '#ff5a50', '#ff9a8a'],
+  twilight: ['#0b0c22', '#1c1e4a', '#3c2e73', '#6b428a', '#ad5d95', '#e48d9d', '#ffd2be'],
+  sakura: ['#2e1120', '#632642', '#9e446b', '#d97398', '#f7a8c2', '#ffd6e4', '#fff5f8'],
+  forest: ['#0c1a0e', '#163418', '#225224', '#357530', '#4f9a3a', '#7cc048', '#b4e070', '#e4ffb0'],
   earth: ['#140e0a', '#2a1e14', '#47321e', '#69492a', '#8e6638', '#b88a52', '#dcb47c'],
+  wood: ['#160c06', '#2e1a0c', '#4a2c14', '#6a421e', '#8e5c2c', '#b47c40', '#d8a464'],
   stone: ['#0e0e12', '#1c1c24', '#2c2c38', '#42424f', '#5c5c6b', '#7d7d8c', '#a4a4b2', '#d0d0da'],
   gold: ['#1e1206', '#4a2c08', '#86520c', '#c48412', '#f0b424', '#ffe066', '#fff6c4', '#ffffff'],
-  leaf: ['#0c1a0e', '#163418', '#225224', '#357530', '#4f9a3a', '#7cc048', "#b4e070", '#e4ffb0'],
-  wood: ['#160c06', '#2e1a0c', '#4a2c14', '#6a421e', '#8e5c2c', '#b47c40', '#d8a464'],
   metal: ['#0c0e14', '#1c2230', '#2e3648', '#4a5468', '#6e7a90', '#9aa6ba', '#d0d8e6', '#ffffff'],
-  bone: ['#1a1814', '#3a352c', '#5e5648', '#8a806c', '#b8ad96', '#e4dcc8', '#fffaf0'],
-  neon: ['#1a0516', '#3d0a33', '#701560', '#b0228f', '#f53cd1', '#ff86e6', '#ffd2f6', '#ffffff'],
-  cyber: ['#041418', '#08303a', '#0c5260', '#108088', '#18b4b0', '#4ce8d8', '#b4fff0', '#ffffff'],
-  matrix: ['#020a04', '#05200c', '#0a3c16', '#106624', '#1a9a34', '#3cd650', '#a4ffa8', '#e8ffe8'],
-  candy: ['#ff4a5a', '#ff9a2a', '#ffe03c', '#5ad84a', '#3cc8ff', '#7a6cff', '#f53cd1'],
+  smoke: ['#0e0c12', '#1d1a22', '#2e2a35', '#433e4b', '#5c5664', '#7b7484', '#a39cab'],
   night: ['#07060d', '#0c0a18', '#131026', '#1b1734', '#241f44', '#2f2956'],
-  gameboy: ['#0f380f', '#306230', '#8bac0f', '#9bbc0f'],
+  skin_warm: ['#3b1d1c', '#6e3830', '#a65d4c', '#d48c70', '#f0b99e', '#fce0ce', '#fff4ec'],
+  skin_cool: ['#2e1d26', '#5c3b45', '#94636c', '#c79296', '#e8bec0', '#f7dde0', '#fff2f4'],
 };
 
 function hexToRgba(h) {
@@ -173,7 +134,7 @@ export function fitColorRamp(rgbaList, steps) {
   });
 }
 
-/** Get a built-in named pixel art color ramp (optionally resampled to `steps`), returning structured color entries. */
+/** Get a built-in named shading/lighting color ramp (optionally resampled to `steps`), returning structured color entries. */
 export function getPresetRamp(name, steps) {
   const key = String(name ?? '').trim().toLowerCase();
   const hexes = COLOR_RAMPS[key];
@@ -191,7 +152,7 @@ export function getPresetRamp(name, steps) {
 }
 
 /**
- * Generate a dark-to-bright hue-shifted pixel art color ramp anchored on `baseRgba`.
+ * Generate a dark-to-bright hue-shifted painterly shading ramp anchored on `baseRgba`.
  * Shadows shift toward cool indigo/violet (`coolHue`), highlights shift toward warm sunlight (`warmHue`).
  */
 export function generateHueShiftedRamp(baseRgba, { steps = 7, shadowShift = 0.36, highlightShift = 0.36, coolHue = 245, warmHue = 52 } = {}) {
@@ -383,7 +344,7 @@ function noiseHash(x, y, c) {
 }
 
 /**
- * Apply Procreate-style adjustments (blur, hue/sat/light, brightness/contrast, temperature, grayscale, invert, posterize, noise)
+ * Apply Procreate-style adjustments (blur, hue/sat/light, brightness/contrast, temperature, grayscale, invert, posterize, noise, gradientMap)
  * to an RGBA pixel buffer. Honors optional selection mask (Float32Array 0..1 per pixel) and alphaLock.
  */
 export function adjustPixels(src, W, H, opts = {}, selection = null, alphaLock = false) {
@@ -391,18 +352,16 @@ export function adjustPixels(src, W, H, opts = {}, selection = null, alphaLock =
     blur = 0, hue = 0, saturation = 0, lightness = 0,
     brightness = 0, contrast = 0, temperature = 0,
     grayscale = false, invert = false, posterize = 0, noise = 0, colorNoise = false,
-    remapPalette = null, quantizePalette = null, dither = 'none', smoothRamp = false, parseColor: parseFn = null,
+    gradientMap = null, parseColor: parseFn = null,
   } = opts;
 
-  const ditherMode = resolveDitherMode(dither);
-  const rampList = remapPalette != null ? resolveColorPalette(remapPalette, parseFn) : null;
-  if (rampList && rampList.length < 2) throw new Error('remapPalette needs at least 2 colors');
-  const quantList = quantizePalette != null ? resolveColorPalette(quantizePalette, parseFn) : null;
+  const rampList = gradientMap != null ? resolveColorPalette(gradientMap, parseFn) : null;
+  if (rampList && rampList.length < 2) throw new Error('gradientMap needs at least 2 colors');
 
   let work = blur > 0 ? gaussianBlurRGBA(src, W, H, blur) : src.slice();
   const hasHsl = hue !== 0 || saturation !== 0 || lightness !== 0;
   const hasColorOp = hasHsl || brightness !== 0 || contrast !== 0 || temperature !== 0 ||
-    grayscale || invert || posterize >= 2 || noise > 0 || !!rampList || !!quantList;
+    grayscale || invert || posterize >= 2 || noise > 0 || !!rampList;
 
   if (hasColorOp) {
     const cFactor = contrast !== 0 ? ((259 * (clamp(contrast, -100, 100) * 2.55 + 255)) / (255 * (259 - clamp(contrast, -100, 100) * 2.55))) : 1;
@@ -448,19 +407,9 @@ export function adjustPixels(src, W, H, opts = {}, selection = null, alphaLock =
         }
         if (postLevels >= 2) {
           const step = 255 / (postLevels - 1);
-          if (ditherMode !== 'none') {
-            const thr = bayerThreshold(x, y, ditherMode);
-            const qChan = (v) => {
-              const s = clamp(v, 0, 255) / step;
-              const lo = Math.min(postLevels - 2, Math.floor(s));
-              return (s - lo > thr ? lo + 1 : lo) * step;
-            };
-            r = qChan(r); g = qChan(g); b = qChan(b);
-          } else {
-            r = Math.round(r / step) * step;
-            g = Math.round(g / step) * step;
-            b = Math.round(b / step) * step;
-          }
+          r = Math.round(r / step) * step;
+          g = Math.round(g / step) * step;
+          b = Math.round(b / step) * step;
         }
         if (noiseAmp > 0) {
           if (colorNoise) {
@@ -478,53 +427,13 @@ export function adjustPixels(src, W, H, opts = {}, selection = null, alphaLock =
           const lum = clamp((0.299 * r + 0.587 * g + 0.114 * b) / 255, 0, 1);
           const m = rampList.length;
           const pos = lum * (m - 1);
-          let chosen;
-          if (ditherMode !== 'none') {
-            const i0 = Math.min(m - 2, Math.floor(pos));
-            chosen = rampList[pos - i0 > bayerThreshold(x, y, ditherMode) ? i0 + 1 : i0];
-          } else if (smoothRamp) {
-            const i0 = Math.min(m - 2, Math.floor(pos)), frac = pos - i0;
-            const c0 = rampList[i0], c1 = rampList[i0 + 1];
-            chosen = [c0[0] + (c1[0] - c0[0]) * frac, c0[1] + (c1[1] - c0[1]) * frac, c0[2] + (c1[2] - c0[2]) * frac, c0[3] + (c1[3] - c0[3]) * frac];
-          } else {
-            chosen = rampList[Math.round(pos)];
-          }
-          r = chosen[0]; g = chosen[1]; b = chosen[2];
-          if (chosen[3] < 255) work[o + 3] = clamp255(work[o + 3] * (chosen[3] / 255));
-        }
-        if (quantList) {
-          let chosen;
-          if (quantList.length === 1) {
-            chosen = quantList[0];
-          } else if (ditherMode !== 'none') {
-            let i1 = 0, d1 = Infinity, i2 = 1, d2 = Infinity;
-            for (let qi = 0; qi < quantList.length; qi++) {
-              const c = quantList[qi];
-              const dd = 2 * (r - c[0]) ** 2 + 4 * (g - c[1]) ** 2 + 3 * (b - c[2]) ** 2;
-              if (dd < d1) { d2 = d1; i2 = i1; d1 = dd; i1 = qi; }
-              else if (dd < d2) { d2 = dd; i2 = qi; }
-            }
-            if (d1 === 0) {
-              chosen = quantList[i1];
-            } else {
-              const lo = Math.min(i1, i2), hi = Math.max(i1, i2);
-              const cLo = quantList[lo], cHi = quantList[hi];
-              const vx = cHi[0] - cLo[0], vy = cHi[1] - cLo[1], vz = cHi[2] - cLo[2];
-              const vLen2 = 2 * vx * vx + 4 * vy * vy + 3 * vz * vz;
-              const tProj = vLen2 > 0 ? clamp((2 * (r - cLo[0]) * vx + 4 * (g - cLo[1]) * vy + 3 * (b - cLo[2]) * vz) / vLen2, 0, 1) : 0;
-              chosen = tProj > bayerThreshold(x, y, ditherMode) ? cHi : cLo;
-            }
-          } else {
-            let best = 0, bd = Infinity;
-            for (let qi = 0; qi < quantList.length; qi++) {
-              const c = quantList[qi];
-              const dd = 2 * (r - c[0]) ** 2 + 4 * (g - c[1]) ** 2 + 3 * (b - c[2]) ** 2;
-              if (dd < bd) { bd = dd; best = qi; }
-            }
-            chosen = quantList[best];
-          }
-          r = chosen[0]; g = chosen[1]; b = chosen[2];
-          if (chosen[3] < 255) work[o + 3] = clamp255(work[o + 3] * (chosen[3] / 255));
+          const i0 = Math.min(m - 2, Math.floor(pos)), frac = pos - i0;
+          const c0 = rampList[i0], c1 = rampList[i0 + 1];
+          r = c0[0] + (c1[0] - c0[0]) * frac;
+          g = c0[1] + (c1[1] - c0[1]) * frac;
+          b = c0[2] + (c1[2] - c0[2]) * frac;
+          const a = c0[3] + (c1[3] - c0[3]) * frac;
+          if (a < 255) work[o + 3] = clamp255(work[o + 3] * (a / 255));
         }
         work[o] = clamp255(r);
         work[o + 1] = clamp255(g);

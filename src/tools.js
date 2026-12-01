@@ -2,9 +2,11 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import * as canvasMod from './canvas.js';
-import { Canvas, BRUSHES, BRUSH_GROUPS, BLEND_MODES, PALETTE, MAX_SIDE, parseColor, layerPixels, over, buildSpriteSheet } from './canvas.js';
-import { HARMONY_SCHEMES, COLOR_RAMPS, DITHER_MODES, colorHarmony, formatHsl, getPresetRamp, generateHueShiftedRamp, mixColors, resolveDitherMode, rgbaToHex } from './color.js';
+import { Canvas, BRUSHES, BRUSH_GROUPS, BLEND_MODES, PALETTE, MAX_SIDE, parseColor, layerPixels, over } from './canvas.js';
+import { HARMONY_SCHEMES, COLOR_RAMPS, colorHarmony, formatHsl, getPresetRamp, generateHueShiftedRamp, mixColors, rgbaToHex } from './color.js';
 import { smoothPolyline, bezierPolyline, symmetryTransforms } from './curves.js';
+import { LIGHT_KINDS, TEXTURE_KINDS, SCATTER_KINDS, Rng, paintLightOnCanvas, paintTextureOnCanvas, paintScatterOnCanvas } from './procedural.js';
+import { POSE_PRESETS, PROPORTIONS, buildPoseGuide, overlayPoseGuide, paintPoseGuideOnCanvas } from './pose.js';
 import { decodePNG, encodeAPNG, encodePNG } from './png.js';
 import { encodeGIF } from './gif.js';
 import { Recorder, resize } from './recorder.js';
@@ -21,7 +23,13 @@ const layerRef = { type: ['string', 'integer'], description: 'Layer name or inde
 const ERASERS = Object.keys(BRUSHES).filter((k) => BRUSHES[k].erase);
 const SHAPES = ['rectangle', 'rounded_rectangle', 'ellipse', 'arc', 'polygon'];
 const SYMMETRY_MODES = ['off', 'vertical', 'horizontal', 'quadrant', 'radial'];
-const EASINGS = ['linear', 'ease_in', 'ease_out', 'ease_in_out', 'ping_pong', 'sine'];
+const EASINGS = [
+  'linear', 'ease_in', 'ease_out', 'ease_in_out',
+  'ease_in_cubic', 'ease_out_cubic', 'ease_in_out_cubic',
+  'ease_in_quart', 'ease_out_quart', 'ease_out_expo',
+  'ease_out_back', 'ease_out_elastic', 'ease_out_bounce',
+  'bump', 'ping_pong', 'sine',
+];
 const MAX_FRAMES = 120;
 const MAX_FPS = 60;
 const canvasProps = {
@@ -112,41 +120,6 @@ export const TOOLS = [
       type: 'object',
       properties: { directory: { type: 'string', description: 'New or empty output directory' } },
       required: ['directory'],
-    },
-  },
-  {
-    name: 'save_spritesheet',
-    description: 'Save animation frames (or a single canvas) as a packed RGBA PNG sprite sheet plus an Aseprite-compatible JSON atlas (frame rects, sourceSize, per-frame duration, fps, columns, pivot, frameTags) for Godot, Unity, Phaser, GameMaker and PixiJS. Uses nearest-neighbor integer scaling so pixel art stays crisp.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        path: { type: 'string', description: 'Output sprite sheet PNG file path, e.g. slash-sheet.png' },
-        jsonPath: { type: 'string', description: 'Optional output JSON atlas file path (default: same path with .json extension)' },
-        columns: { type: 'integer', minimum: 1, maximum: MAX_FRAMES, description: 'Frames per row (default: balanced grid)' },
-        padding: { type: 'integer', minimum: 0, maximum: 64, default: 0, description: 'Transparent spacing in px between cells' },
-        scale: { type: 'integer', minimum: 1, maximum: 16, default: 1, description: 'Integer nearest-neighbor upscale factor (e.g. 2 or 4 for pixel art)' },
-        background: { ...colorSchema, description: 'Optional solid background color under frames (default: transparent)' },
-        name: { type: 'string', description: 'Base animation name in JSON metadata (default: file basename)' },
-        loop: { type: 'boolean', default: true, description: 'Whether the animation loops in metadata' },
-        pivot: { ...point2d, description: 'Optional [x, y] anchor/pivot in unscaled frame pixels' },
-        startFrame: { ...frameIndex, description: 'First animation frame to export (default: 1)' },
-        endFrame: { ...frameIndex, description: 'Last animation frame to export (default: last frame)' },
-        frameTags: {
-          type: 'array',
-          description: 'Optional Aseprite frameTags [{ name, from, to, direction }] (0-based exported indices)',
-          items: {
-            type: 'object',
-            properties: {
-              name: { type: 'string' },
-              from: { type: 'integer', minimum: 0 },
-              to: { type: 'integer', minimum: 0 },
-              direction: { type: 'string', enum: ['forward', 'reverse', 'pingpong'], default: 'forward' },
-            },
-            required: ['name', 'from', 'to'],
-          },
-        },
-      },
-      required: ['path'],
     },
   },
   {
@@ -247,7 +220,7 @@ export const TOOLS = [
   },
   {
     name: 'manage_palette',
-    description: 'Procreate & pixel-art palette studio: save named custom swatches, mix two colors, generate painter color harmonies ("shading", "hue_shifted", "complementary", "analogous", "triadic", "split_complementary", "tetradic", "monochromatic"), or inspect/load curated dark-to-bright pixel art color ramps ("ramps" lists presets like fire, ice, water, electric, poison, holy, arcane, shadow, gold, metal, neon, cyber, gameboy; "ramp" loads a preset or generates a hue-shifted ramp from a base color).',
+    description: 'Procreate color palette & harmony studio: save named custom swatches, mix two colors, generate painter color harmonies ("shading", "hue_shifted", "complementary", "analogous", "triadic", "split_complementary", "tetradic", "monochromatic"), or inspect/load curated dark-to-bright painterly shading & lighting ramps ("ramps" lists presets like fire, sunset, ice, water, forest, sakura, twilight, gold, skin_warm; "ramp" loads a preset or generates a hue-shifted ramp from a base color).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -257,7 +230,7 @@ export const TOOLS = [
         swatches: { type: 'object', additionalProperties: colorSchema, description: 'set: map of { swatchName: color } to save multiple swatches at once' },
         base: { ...colorSchema, description: 'harmony/ramp: base color (default: current selected color)' },
         scheme: { type: 'string', enum: HARMONY_SCHEMES, default: 'shading', description: 'harmony: palette scheme' },
-        ramp: { type: 'string', enum: Object.keys(COLOR_RAMPS), description: 'ramp: built-in pixel art ramp preset name (e.g. "fire", "ice", "arcane", "gold", "gameboy")' },
+        ramp: { type: 'string', enum: Object.keys(COLOR_RAMPS), description: 'ramp: built-in painterly ramp preset name (e.g. "fire", "sunset", "ice", "sakura", "gold", "skin_warm")' },
         steps: { type: 'integer', minimum: 2, maximum: 16, description: 'ramp/harmony(hue_shifted): number of dark-to-bright color steps' },
         shadowShift: { type: 'number', minimum: 0, maximum: 1, description: 'ramp/hue_shifted: cool hue-shift strength toward deep shadow (0..1, default 0.36)' },
         highlightShift: { type: 'number', minimum: 0, maximum: 1, description: 'ramp/hue_shifted: warm hue-shift strength toward sunlit highlight (0..1, default 0.36)' },
@@ -282,6 +255,32 @@ export const TOOLS = [
         angle: { type: 'number', default: 0, description: 'Axis tilt angle in degrees' },
         slices: { type: 'integer', minimum: 2, maximum: 24, default: 6, description: 'radial: number of rotational slices' },
         mirror: { type: 'boolean', default: false, description: 'radial: enable mirror reflection inside each slice (kaleidoscope)' },
+      },
+    },
+  },
+  {
+    name: 'set_pose_guide',
+    description: 'Set an articulated 3D-to-2D artist mannequin proportion guide on the canvas so you can draw accurate human/character anatomy, 3/4 views, foreshortening, and consistent poses across frames. Returns exact projected 2D [x, y] coordinates for every joint (head, neck, chest, pelvis, shoulders, elbows, hands, hips, knees, feet) and overlays the blueprint mannequin non-destructively in view_canvas({ guides: true }). Optionally pass stampLayer (e.g. "Pose Guide") to paint it as a blue sketch underdrawing layer. Pass preset="off" to clear.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        preset: { type: 'string', enum: POSE_PRESETS, default: 'stand', description: 'Base character pose preset (or "off" to clear)' },
+        proportion: { type: 'string', enum: PROPORTIONS, default: 'anime', description: 'Body proportion style: "realistic" (7.5 heads), "anime" (6.5 heads), or "chibi" (3.2 heads)' },
+        x: { type: 'number', description: 'Ground/feet center x in canvas px (default: canvas center)' },
+        y: { type: 'number', description: 'Ground/feet baseline y in canvas px (default: 88% of canvas height)' },
+        height: { type: 'number', minimum: 32, description: 'Full figure height in canvas px (default: 72% of canvas height)' },
+        yaw: { type: 'number', minimum: -180, maximum: 180, description: '3D body turn in degrees (0 = front, 30 = 3/4 view, 90 = profile, 180 = back)' },
+        lean: { type: 'number', minimum: -45, maximum: 45, description: 'Forward/backward torso lean in degrees' },
+        crouch: { type: 'number', minimum: 0, maximum: 0.75, description: 'Crouch amount (0 = upright, 0.4 = seated/deep crouch)' },
+        headYaw: { type: 'number', minimum: -80, maximum: 80, description: 'Additional head turn relative to torso in degrees' },
+        headTilt: { type: 'number', minimum: -45, maximum: 45, description: 'Head side tilt in degrees' },
+        flip: { type: 'boolean', default: false, description: 'Mirror the pose horizontally' },
+        leftHand: { ...point2d, description: 'Optional target canvas [x, y] for character left hand (solved with 2-bone IK)' },
+        rightHand: { ...point2d, description: 'Optional target canvas [x, y] for character right hand (solved with 2-bone IK)' },
+        leftFoot: { ...point2d, description: 'Optional target canvas [x, y] for character left foot (solved with 2-bone IK)' },
+        rightFoot: { ...point2d, description: 'Optional target canvas [x, y] for character right foot (solved with 2-bone IK)' },
+        stampLayer: { type: 'string', description: 'Optional draft layer name to paint the blue mannequin sketch onto (creates the layer if needed)' },
+        opacity: { type: 'number', minimum: 0.05, maximum: 1, default: 0.45, description: 'Opacity when painting onto stampLayer' },
       },
     },
   },
@@ -324,10 +323,101 @@ export const TOOLS = [
         r: { type: 'number', description: 'radial: outer radius in px' },
         r0: { type: 'number', minimum: 0, description: 'radial: inner radius in px (default 0)' },
         opacity: { type: 'number', minimum: 0, maximum: 1, default: 1 },
-        dither: { type: ['string', 'boolean'], description: 'Ordered Bayer dithering for pixel art ("none", "bayer2", "bayer4", "bayer8", or true for "bayer4")' },
-        steps: { type: 'integer', minimum: 2, maximum: 256, description: 'Optional discrete color band count (combine with dither for retro pixel-art gradients)' },
         layer: layerRef,
         shape: { type: 'string', enum: SHAPES, description: 'Optional shape to clip the gradient inside' },
+        ...shapeProps,
+        points: { ...points, description: 'polygon vertices when shape="polygon"' },
+      },
+    },
+  },
+  {
+    name: 'draw_light',
+    description: 'Paint smooth, luminous painterly lighting onto a layer (additive light lift on painted surfaces or soft glow on transparent lighting layers): "pool" (radial light pool / lantern / bounce glow), "beam" (glowing ray / light shaft / energy arc along points or x0,y0..x1,y1), "ring" (glowing halo or tilted elliptical ring/arc), "sparkle" (star catchlight / specular glint), or "flare" (cinematic 8-ray lens flare with anamorphic streak). Honors active symmetry, selection and alphaLock.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: LIGHT_KINDS, default: 'pool', description: 'Lighting primitive type' },
+        color: { ...colorSchema, description: 'Outer glow color (default: selected color or warm golden light)' },
+        coreColor: { ...colorSchema, description: 'Hot inner core color (default: bright warm-white tint of color)' },
+        intensity: { type: 'number', minimum: 0, maximum: 2, default: 0.85, description: 'Light brightness strength (0..2)' },
+        blend: { type: 'string', enum: ['add', 'screen', 'normal'], default: 'add', description: 'Light blending mode ("add" for hot luminous lift, "screen" for soft glow, "normal" for opaque/transparent pigment)' },
+        cx: { type: 'number', description: 'pool/ring/sparkle/flare: center x in px' },
+        cy: { type: 'number', description: 'pool/ring/sparkle/flare: center y in px' },
+        radius: { type: 'number', minimum: 2, description: 'pool/beam/ring/sparkle/flare: outer light radius in px' },
+        innerRadius: { type: 'number', minimum: 0, description: 'pool: bright core radius in px' },
+        falloff: { type: 'number', minimum: 0.5, maximum: 6, default: 2.1, description: 'pool: edge softness exponent (higher = softer edge)' },
+        x0: { type: 'number', description: 'beam: start x' }, y0: { type: 'number', description: 'beam: start y' },
+        x1: { type: 'number', description: 'beam: end x' }, y1: { type: 'number', description: 'beam: end y' },
+        points: { ...points, description: 'beam: polyline vertices [[x, y], ...]' },
+        coreWidth: { type: 'number', minimum: 0.5, description: 'beam: hot inner core width in px' },
+        taper: { type: 'number', minimum: 0, maximum: 1, default: 0, description: 'beam: taper beam ends (0 = uniform, 1 = pointed ends)' },
+        rx: { type: 'number', minimum: 2, description: 'ring: horizontal radius in px' },
+        ry: { type: 'number', minimum: 2, description: 'ring: vertical radius in px (use smaller ry for perspective floor rings)' },
+        thickness: { type: 'number', minimum: 2, description: 'ring: glow band half-width in px' },
+        startAngle: { type: 'number', description: 'ring: optional arc start angle in degrees' },
+        endAngle: { type: 'number', description: 'ring: optional arc end angle in degrees' },
+        size: { type: 'number', minimum: 4, description: 'sparkle/flare: ray length in px' },
+        rays: { type: 'integer', minimum: 2, maximum: 16, description: 'sparkle/flare: number of light rays (default 4 for sparkle, 8 for flare)' },
+        angle: { type: 'number', default: 0, description: 'ring/sparkle/flare: rotation angle in degrees' },
+        streak: { type: 'boolean', description: 'flare/sparkle: include horizontal/angled anamorphic light streak' },
+        symmetry: { type: 'boolean', description: 'Set false to bypass active symmetry guide for this light' },
+        layer: layerRef,
+      },
+    },
+  },
+  {
+    name: 'draw_texture',
+    description: 'Paint deterministic procedural organic textures using smooth multi-octave FBM noise across the canvas or clipped inside a shape: "clouds" (soft clouds/mist/fog), "watercolor" (organic wet-edge pigment wash), "grain" (paper/canvas tooth), "wood" (organic wood grain), "marble" (veined stone/marble), "foliage" (dappled canopy clusters), or "ripples" (wavy water caustics). Set tileable=true for seamlessly wrapping textures. Honors selection and alphaLock.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: TEXTURE_KINDS, default: 'clouds', description: 'Procedural texture type' },
+        color: { ...colorSchema, description: 'Primary texture color (default: selected color)' },
+        secondaryColor: { ...colorSchema, description: 'Optional secondary/base color (when omitted, paints with varying alpha over existing layer)' },
+        scale: { type: 'number', minimum: 2, description: 'Feature size in px (larger = broader clouds/grain)' },
+        octaves: { type: 'integer', minimum: 1, maximum: 6, default: 4, description: 'FBM detail octaves' },
+        contrast: { type: 'number', minimum: 0.2, maximum: 4, default: 1, description: 'Texture contrast' },
+        threshold: { type: 'number', minimum: 0, maximum: 0.95, description: 'Density/coverage cutoff (higher = sparser clouds/foliage)' },
+        opacity: { type: 'number', minimum: 0, maximum: 1, default: 0.75 },
+        seed: { type: 'integer', default: 1, description: 'Deterministic seed for reproducible texture' },
+        tileable: { type: 'boolean', default: false, description: 'Wrap seamlessly across canvas edges (ideal for looping backgrounds)' },
+        layer: layerRef,
+        shape: { type: 'string', enum: SHAPES, description: 'Optional shape to clip the texture inside' },
+        ...shapeProps,
+        points: { ...points, description: 'polygon vertices when shape="polygon"' },
+      },
+    },
+  },
+  {
+    name: 'draw_scatter',
+    description: 'Scatter deterministic seeded organic elements, atmospheric particles, or branching natural paths in one call: "petals" (cherry blossoms/petals), "leaves", "snow", "rain" (angled streaks), "sparks" (glowing embers), "bubbles" (glossy specular bubbles), "stars" (night starfield + twinkles), "bokeh" (out-of-focus light discs), "dust" (fireflies/floating motes), or "branch" (organic recursive lightning bolts, tree twigs, roots, or cracks with forks). Honors selection and alphaLock.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: SCATTER_KINDS, default: 'petals', description: 'Organic element or branching kind' },
+        count: { type: 'integer', minimum: 1, maximum: 600, description: 'Number of elements to scatter' },
+        seed: { type: 'integer', default: 1, description: 'Deterministic seed for reproducible placement' },
+        color: { ...colorSchema, description: 'Primary color' },
+        colors: { type: 'array', items: colorSchema, minItems: 1, description: 'Optional palette of colors for natural per-element variation' },
+        size: { anyOf: [{ type: 'number', minimum: 1 }, { type: 'array', items: { type: 'number', minimum: 1 }, minItems: 2, maxItems: 2 }], description: 'Element size in px or [minSize, maxSize] range' },
+        opacity: { type: 'number', minimum: 0, maximum: 1, default: 0.9 },
+        angle: { type: 'number', description: 'Mean orientation/flow angle in degrees (e.g. 75 for slanted rain, -60 for rising sparks)' },
+        spread: { type: 'number', minimum: 0, maximum: 180, description: 'Random angle variation (+/- degrees)' },
+        depthBlur: { type: 'boolean', default: true, description: 'Vary foreground softness for depth-of-field feel' },
+        area: {
+          type: 'object',
+          description: 'Optional bounding box { x, y, width, height } to scatter within (default: whole canvas)',
+          properties: { x: { type: 'number' }, y: { type: 'number' }, width: { type: 'number', minimum: 1 }, height: { type: 'number', minimum: 1 } },
+        },
+        from: { ...point2d, description: 'branch: start point [x, y]' },
+        to: { ...point2d, description: 'branch: end point [x, y]' },
+        forks: { type: 'integer', minimum: 0, maximum: 16, default: 4, description: 'branch: number of secondary offshoots' },
+        jag: { type: 'number', minimum: 0.02, maximum: 0.6, default: 0.2, description: 'branch: organic jaggedness/meander factor' },
+        depth: { type: 'integer', minimum: 2, maximum: 7, default: 5, description: 'branch: subdivision detail depth' },
+        taper: { type: 'number', minimum: 0, maximum: 1, default: 0.75, description: 'branch: tip taper amount' },
+        glow: { type: 'number', minimum: 0, maximum: 64, default: 0, description: 'branch: optional luminous outer halo radius in px (great for lightning/magic)' },
+        layer: layerRef,
+        shape: { type: 'string', enum: SHAPES, description: 'Optional shape to confine scattered elements inside' },
         ...shapeProps,
         points: { ...points, description: 'polygon vertices when shape="polygon"' },
       },
@@ -449,7 +539,7 @@ export const TOOLS = [
   },
   {
     name: 'adjust_layer',
-    description: 'Procreate & pixel-art Adjustments: adjust hue (-180..180), saturation (-100..100), lightness (-100..100), brightness (-100..100), contrast (-100..100), temperature (-100..100), Gaussian blur (0..64 px), noise (0..100), grayscale, invert, posterize (2..32), remapPalette (recolor luminance along a preset ramp like "fire"/"ice" or custom color list), or quantizePalette (snap pixels to a palette), with optional ordered Bayer dither and allFrames=true. Honors active selection and alphaLock.',
+    description: 'Procreate Adjustments: adjust hue (-180..180), saturation (-100..100), lightness (-100..100), brightness (-100..100), contrast (-100..100), temperature (-100..100), Gaussian blur (0..64 px), noise (0..100), grayscale, invert, posterize (2..32), or gradientMap (smooth tonal color grading along a preset ramp like "sunset"/"ice"/"twilight" or custom color list), with optional allFrames=true. Honors active selection and alphaLock.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -466,31 +556,26 @@ export const TOOLS = [
         grayscale: { type: 'boolean', default: false },
         invert: { type: 'boolean', default: false },
         posterize: { type: 'integer', minimum: 2, maximum: 32, description: 'Quantize each channel to N levels' },
-        remapPalette: { anyOf: [{ type: 'string' }, { type: 'array', items: colorSchema, minItems: 2 }], description: 'Map pixel luminance onto a dark-to-bright color ramp (preset name like "fire", "ice", "arcane", "gold", "gameboy", or array of colors)' },
-        quantizePalette: { anyOf: [{ type: 'string' }, { type: 'array', items: colorSchema, minItems: 1 }], description: 'Snap pixels to the nearest color in a preset ramp or custom color array' },
-        dither: { type: ['string', 'boolean'], description: 'Ordered Bayer dithering ("none", "bayer2", "bayer4", "bayer8", or true for "bayer4")' },
-        smoothRamp: { type: 'boolean', default: false, description: 'Interpolate smoothly along remapPalette instead of discrete pixel steps when dither="none"' },
+        gradientMap: { anyOf: [{ type: 'string' }, { type: 'array', items: colorSchema, minItems: 2 }], description: 'Smoothly map pixel luminance onto a dark-to-bright color ramp (preset name like "sunset", "twilight", "ice", "fire", "sakura", or custom color array)' },
         allFrames: { type: 'boolean', default: false, description: 'In animation mode, apply this adjustment across every frame (1..N) in one call' },
       },
     },
   },
   {
     name: 'layer_effect',
-    description: 'Add a clean Euclidean sticker outline ("outline"), razor-sharp aliased pixel-art outline (crisp=true), drop shadow ("shadow") or outer halo ("glow") behind a layer (or behind all visible layers with layer="all", optionally writing onto targetLayer). Pass allFrames=true in animation mode to apply across every frame in one call.',
+    description: 'Add a clean Euclidean sticker outline ("outline"), drop shadow ("shadow") or outer halo ("glow") behind a layer (or behind all visible layers with layer="all", optionally writing onto targetLayer). Pass allFrames=true in animation mode to apply across every frame in one call.',
     inputSchema: {
       type: 'object',
       properties: {
         effect: { type: 'string', enum: ['outline', 'shadow', 'glow'], default: 'outline' },
         layer: { type: ['string', 'integer'], description: 'Source layer name/index, or "all" for all visible layers (default: active layer)' },
         targetLayer: { ...layerRef, description: 'Optional destination layer to paint the effect onto (e.g. a bottom "sticker" layer)' },
-        size: { type: 'number', minimum: 0, maximum: 256, description: 'Outline thickness or spread radius in px (default 1 when crisp=true, else 6)' },
-        blur: { type: 'number', minimum: 0, maximum: 128, description: 'Blur radius in px (default 0 for outline/crisp, 4+ for shadow/glow)' },
+        size: { type: 'number', minimum: 0, maximum: 256, default: 6, description: 'Outline thickness or spread radius in px' },
+        blur: { type: 'number', minimum: 0, maximum: 128, description: 'Blur radius in px (default 0 for outline, 4+ for shadow/glow)' },
         dx: { type: 'number', default: 0, description: 'Horizontal offset in px (for drop shadows)' },
         dy: { type: 'number', description: 'Vertical offset in px (default 4 for shadow, else 0)' },
         color: { ...colorSchema, description: 'Effect color (default "white" for outline/glow, semi-transparent black for shadow)' },
         opacity: { type: 'number', minimum: 0, maximum: 1, default: 1 },
-        crisp: { type: 'boolean', default: false, description: 'Aliased pixel-perfect outline with zero anti-alias blur' },
-        connectivity: { type: 'integer', enum: [4, 8], default: 4, description: 'For crisp=true outlines: 4 (cardinal neighbors) or 8 (includes diagonal corners)' },
         allFrames: { type: 'boolean', default: false, description: 'In animation mode, apply this effect to every frame (1..N) in one call' },
       },
     },
@@ -671,7 +756,6 @@ export const TOOLS = [
             mode: { type: 'string', enum: ['scale', 'canvas'], default: 'scale', description: '"scale" resizes artwork; "canvas" expands/crops canvas bounds without stretching' },
             anchor: { type: 'string', enum: ['center', 'top-left', 'top', 'top-right', 'left', 'right', 'bottom-left', 'bottom', 'bottom-right'], default: 'center' },
             filter: { type: 'string', enum: ['bilinear', 'nearest'], default: 'bilinear' },
-            interpolation: { type: 'string', enum: ['bilinear', 'nearest'], description: 'Alias for filter ("nearest" scales pixel art cleanly by exact pixel blocks)' },
           },
           required: ['width', 'height'],
         },
@@ -680,7 +764,7 @@ export const TOOLS = [
   },
   {
     name: 'tween_frames',
-    description: 'Interpolate a layer across an animation frame range (startFrame..endFrame) in a single call, carrying untouched frames from baseFrame (default: startFrame) and applying eased dx, dy, scaleX, scaleY, rotate, opacity or wrap transforms relative to sourceFrame (default: startFrame). Use easing="ping_pong" or "sine" with seamless=true for effortless seamless loops.',
+    description: 'Interpolate a layer across an animation frame range (startFrame..endFrame) in a single call, carrying untouched frames from baseFrame (default: startFrame) and applying eased dx, dy, scaleX, scaleY, rotate, opacity or wrap transforms relative to sourceFrame (default: startFrame). Supports punchy easings (ease_out_quart, ease_out_expo, ease_out_back, ease_out_bounce, bump, ping_pong, sine), optional fading motion-blur afterimage trails (trail), and deterministic camera/impact shake (shake).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -701,6 +785,35 @@ export const TOOLS = [
         wrap: { type: 'boolean', default: false, description: 'Wrap pixels across canvas edges (e.g. rising snow/bubbles over a loop)' },
         easing: { type: 'string', enum: EASINGS, default: 'linear' },
         seamless: { type: 'boolean', default: false, description: 'Step by 1/N instead of 1/(N-1) so endFrame flows back into startFrame without repeating it' },
+        trail: {
+          anyOf: [
+            { type: 'boolean' },
+            {
+              type: 'object',
+              properties: {
+                count: { type: 'integer', minimum: 1, maximum: 8, default: 3, description: 'Number of trailing afterimage ghosts' },
+                opacity: { type: 'number', minimum: 0.05, maximum: 0.9, default: 0.35, description: 'Starting opacity of the nearest ghost' },
+                tint: { ...colorSchema, description: 'Optional tint color blended into trailing ghosts' },
+              },
+            },
+          ],
+          description: 'Add fading motion-trail afterimages behind the moving layer across frames',
+        },
+        shake: {
+          anyOf: [
+            { type: 'number', minimum: 0, maximum: 200 },
+            {
+              type: 'object',
+              properties: {
+                amplitude: { type: 'number', minimum: 0, maximum: 200, description: 'Max shake displacement in px' },
+                seed: { type: 'integer', default: 1, description: 'Deterministic seed' },
+                decay: { type: 'boolean', default: true, description: 'Fade shake amplitude smoothly from startFrame to endFrame' },
+              },
+              required: ['amplitude'],
+            },
+          ],
+          description: 'Add deterministic impact/camera shake offsets across the tween range',
+        },
       },
       required: ['layer', 'to'],
     },
@@ -717,7 +830,7 @@ export const TOOLS = [
   },
   {
     name: 'view_canvas',
-    description: 'Look at the canvas (all visible layers) as a PNG image, or at one layer alone. Supports crop ({x,y,width,height} zoom into high-res details), grid (coordinate rulers), guides (overlay active symmetry axes & selection outline), frame, onionSkin (previous/next frames in rose/cyan), and sheet (grid of all animation frames).',
+    description: 'Look at the canvas (all visible layers) as a PNG image, or at one layer alone. Supports crop ({x,y,width,height} zoom into high-res details), grid (coordinate rulers), guides (overlay active symmetry axes, selection outline & 3D pose mannequin guide), frame, onionSkin (previous/next frames in rose/cyan), and sheet (grid of all animation frames).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -795,14 +908,14 @@ const MARKS = [[255, 59, 48], [0, 122, 255], [255, 149, 0], [175, 82, 222], [52,
 /** Tools that change the picture: the live preview refreshes after each. */
 const MUTATING = new Set([
   'new_canvas', 'new_animation', 'select_frame', 'next_frame', 'copy_layer', 'transform_layer', 'transform_canvas', 'tween_frames',
-  'batch', 'stroke', 'draw_gradient', 'draw_text', 'load_image', 'layer_effect', 'adjust_layer',
+  'batch', 'stroke', 'draw_gradient', 'draw_light', 'draw_texture', 'draw_scatter', 'draw_text', 'load_image', 'layer_effect', 'adjust_layer',
   'fill', 'erase', 'undo', 'redo', 'add_layer', 'select_layer', 'set_layer', 'move_layer', 'duplicate_layer',
-  'merge_layers', 'delete_layer', 'select_brush', 'select_color', 'pick_color', 'set_symmetry', 'set_selection',
+  'merge_layers', 'delete_layer', 'select_brush', 'select_color', 'pick_color', 'set_symmetry', 'set_pose_guide', 'set_selection',
 ]);
 /** Tools that can change how the picture looks: the recorder captures a frame after each (stroke and batch record per step). */
 const DRAWS = new Set([
   'new_canvas', 'new_animation', 'select_frame', 'next_frame', 'copy_layer', 'transform_layer', 'transform_canvas', 'tween_frames',
-  'draw_gradient', 'draw_text', 'load_image', 'layer_effect', 'adjust_layer', 'fill',
+  'draw_gradient', 'draw_light', 'draw_texture', 'draw_scatter', 'draw_text', 'load_image', 'layer_effect', 'adjust_layer', 'fill',
   'undo', 'redo', 'set_layer', 'move_layer', 'duplicate_layer', 'merge_layers', 'delete_layer',
 ]);
 
@@ -858,6 +971,7 @@ export class DrawingBoard {
     this.subject = '';
     this.customPalette = {};
     this.symmetry = { mode: 'off' };
+    this.poseGuide = null;
     this.selectBrush({ brush: 'pen' });
     this.color = [...PALETTE.black];
   }
@@ -882,8 +996,9 @@ export class DrawingBoard {
     const frame = this.animation ? ` · frame ${this.animation.frame}/${this.animation.frames.length} at ${this.animation.fps} fps` : '';
     const layer = c && c.layers.length > 1 ? ` · layer: ${c.layers[c.active].name} (${c.active + 1}/${c.layers.length})` : '';
     const sym = this.symmetry?.mode && this.symmetry.mode !== 'off' ? ` · symmetry: ${this.symmetry.mode}` : '';
+    const pose = this.poseGuide ? ` · poseGuide: ${this.poseGuide.preset}` : '';
     const sel = c?.selection ? ' · selection: active' : '';
-    return `${c ? `Canvas ${c.width}x${c.height}` : 'No canvas'}${frame}${layer}${this.subject ? ` · subject: "${this.subject}"` : ''} · brush: ${this.brushName} (size ${this.brush.size}, opacity ${this.brush.opacity}) · color: rgba(${this.color.join(', ')})${sym}${sel}`;
+    return `${c ? `Canvas ${c.width}x${c.height}` : 'No canvas'}${frame}${layer}${this.subject ? ` · subject: "${this.subject}"` : ''} · brush: ${this.brushName} (size ${this.brush.size}, opacity ${this.brush.opacity}) · color: rgba(${this.color.join(', ')})${sym}${pose}${sel}`;
   }
 
   async call(name, args = {}) {
@@ -1073,7 +1188,6 @@ export class DrawingBoard {
       case 'select_frame': return this.selectFrame(a);
       case 'next_frame': return this.nextFrame(a);
       case 'save_frames': return this.saveFrames(a.directory);
-      case 'save_spritesheet': return this.saveSpritesheetTool(a);
       case 'save_animation': return this.saveAnimation(a);
       case 'save_video': return this.saveVideo(a);
       case 'save_svg': return this.saveSvgTool(a);
@@ -1085,7 +1199,7 @@ export class DrawingBoard {
           customColors: this.customPalette,
           blendModes: BLEND_MODES,
           current: { canvas: this.canvas && { width: this.canvas.width, height: this.canvas.height }, subject: this.subject, brush: this.brushName, ...this.brush, color: this.color,
-            symmetry: this.symmetry, selection: !!this.canvas?.selection,
+            symmetry: this.symmetry, poseGuide: this.poseGuide ? { preset: this.poseGuide.preset, proportion: this.poseGuide.proportion, bounds: this.poseGuide.bounds } : null, selection: !!this.canvas?.selection,
             canUndo: (this.canvas?.history?.length ?? 0) > 0, canRedo: (this.canvas?.redoHistory?.length ?? 0) > 0,
             layers: this.canvas?.layerInfo() ?? [], preview: this.previewUrl, ...(this.animation && { animation: this.animationInfo() }) },
         }, null, 1));
@@ -1094,8 +1208,12 @@ export class DrawingBoard {
       case 'pick_color': return this.pickColorTool(a);
       case 'manage_palette': return this.managePaletteTool(a);
       case 'set_symmetry': return this.setSymmetryTool(a);
+      case 'set_pose_guide': return this.setPoseGuideTool(a);
       case 'stroke': return this.strokeTool(a);
       case 'draw_gradient': return this.drawGradientTool(a);
+      case 'draw_light': return this.drawLightTool(a);
+      case 'draw_texture': return this.drawTextureTool(a);
+      case 'draw_scatter': return this.drawScatterTool(a);
       case 'draw_text': return this.drawTextTool(a);
       case 'load_image': return this.loadImageTool(a);
       case 'layer_effect': return this.layerEffectTool(a);
@@ -1213,6 +1331,7 @@ export class DrawingBoard {
     this.animation = animation;
     this.subject = subject ? String(subject) : '';
     this.symmetry = { mode: 'off' };
+    this.poseGuide = null;
     this.recorder.reset();
     if (this.feedback.length) { this.feedback = []; this.feedbackChanged(); }
     if (this.preview && !this.previewUrl) {
@@ -1383,54 +1502,6 @@ export class DrawingBoard {
       const px = (frame ?? blank).composite();
       return k < 1 ? resize(px, w, h, W, H) : px;
     }), fps, loops, customDurations);
-  }
-
-  saveSpritesheetTool(a = {}) {
-    if (!a.path) throw new Error('path is required');
-    const outPng = resolve(String(a.path));
-    const outJson = a.jsonPath ? resolve(String(a.jsonPath)) : outPng.replace(/\.png$/i, '') + '.json';
-    const scale = a.scale ?? 1;
-    if (!Number.isInteger(scale) || scale < 1 || scale > 16) throw new Error('scale must be a whole number from 1 to 16');
-    const padding = a.padding ?? 0;
-    if (!Number.isInteger(padding) || padding < 0 || padding > 64) throw new Error('padding must be a whole number from 0 to 64');
-    const background = a.background != null ? this.parseColor(a.background) : null;
-    const baseName = a.name ? String(a.name).trim() : basename(outPng).replace(/\.[^.]+$/, '');
-
-    let width, height, fps = 24, frameGetters, durationsMs;
-    if (this.animation) {
-      const { frames, durations, blank, fps: animFps } = this.animation;
-      fps = animFps;
-      width = blank.width;
-      height = blank.height;
-      const sFrame = a.startFrame ?? 1;
-      const eFrame = a.endFrame ?? frames.length;
-      if (!Number.isInteger(sFrame) || !Number.isInteger(eFrame) || sFrame < 1 || eFrame > frames.length || sFrame > eFrame) {
-        throw new Error(`startFrame (${sFrame}) and endFrame (${eFrame}) must satisfy 1 <= startFrame <= endFrame <= ${frames.length}`);
-      }
-      const slice = frames.slice(sFrame - 1, eFrame);
-      const defaultMs = Math.max(1, Math.round(1000 / fps));
-      frameGetters = slice.map((f) => () => (f ?? blank).composite());
-      durationsMs = slice.map((_, idx) => durations?.[sFrame - 1 + idx] ?? defaultMs);
-    } else {
-      const c = this.requireCanvas();
-      width = c.width;
-      height = c.height;
-      frameGetters = [() => c.composite()];
-      durationsMs = [Math.round(1000 / fps)];
-    }
-
-    const sheet = buildSpriteSheet({
-      width, height, frames: frameGetters, durationsMs, fps,
-      columns: a.columns, padding, scale, background,
-      imageName: basename(outPng), name: baseName,
-      loop: a.loop !== false, pivot: a.pivot, frameTags: a.frameTags,
-    });
-    mkdirSync(dirname(outPng), { recursive: true });
-    mkdirSync(dirname(outJson), { recursive: true });
-    const pngBuf = encodePNG(sheet.width, sheet.height, sheet.data);
-    writeFileSync(outPng, pngBuf);
-    writeFileSync(outJson, JSON.stringify(sheet.json, null, 2) + '\n', 'utf8');
-    return text(`Saved ${sheet.width}x${sheet.height} sprite sheet (${ frameGetters.length } frames, ${sheet.columns}x${sheet.rows} grid, ${sheet.scale}x nearest) to ${outPng} and Aseprite JSON to ${outJson}`);
   }
 
   async saveAnimation(a) {
@@ -1668,12 +1739,11 @@ export class DrawingBoard {
   }
 
   adjustLayerTool(a = {}) {
-    const keys = ['hue', 'saturation', 'lightness', 'brightness', 'contrast', 'temperature', 'blur', 'noise', 'grayscale', 'invert', 'posterize', 'remapPalette', 'quantizePalette'];
+    const keys = ['hue', 'saturation', 'lightness', 'brightness', 'contrast', 'temperature', 'blur', 'noise', 'grayscale', 'invert', 'posterize', 'gradientMap'];
     const active = keys.filter((k) => a[k] != null && a[k] !== 0 && a[k] !== false);
     if (!active.length) throw new Error(`Pass at least one adjustment: ${keys.join(', ')}`);
-    const ditherMode = resolveDitherMode(a.dither);
-    const adjOpts = { ...a, dither: ditherMode, parseColor: (col) => this.parseColor(col) };
-    const summary = active.map((k) => `${k}=${typeof a[k] === 'object' ? `[${a[k].length} colors]` : a[k]}`).concat(ditherMode !== 'none' ? [`dither=${ditherMode}`] : []).join(', ');
+    const adjOpts = { ...a, parseColor: (col) => this.parseColor(col) };
+    const summary = active.map((k) => `${k}=${typeof a[k] === 'object' ? `[${a[k].length} colors]` : a[k]}`).join(', ');
     if (a.allFrames) {
       const { frames, blank } = this.requireAnimation();
       let applied = 0;
@@ -1829,20 +1899,111 @@ export class DrawingBoard {
     const r = a.r != null ? +a.r : (a.shape ? Math.max(1, Math.hypot(bbox.x1 - bbox.x0, bbox.y1 - bbox.y0) / 2) : Math.hypot(c.width, c.height) / 2);
     const r0 = a.r0 != null ? +a.r0 : 0;
     const opacity = a.opacity != null ? +a.opacity : 1;
-    const ditherMode = resolveDitherMode(a.dither);
-    const steps = a.steps != null ? Math.max(2, Math.min(256, Math.round(+a.steps))) : undefined;
-    const op = {
-      type: 'gradient', gradientType: type, x0, y0, x1, y1, cx, cy, r, r0, stops, opacity,
-      ...(ditherMode !== 'none' && { dither: ditherMode }),
-      ...(steps && { steps }),
-      ...(a.shape && { shape: a.shape, shapeArgs }),
-    };
+    const op = { type: 'gradient', gradientType: type, x0, y0, x1, y1, cx, cy, r, r0, stops, opacity, ...(a.shape && { shape: a.shape, shapeArgs }) };
     const li = a.layer == null ? c.active : c.layerIndex(a.layer);
     const run = () => { c.drawGradient(op); pushLayerOp(c, op, li); };
     if (a.layer == null) { c.snapshot(); run(); } else c.onLayer(li, run);
-    const ditherNote = ditherMode !== 'none' ? `, dither=${ditherMode}` : '';
-    const stepsNote = steps ? `, ${steps} steps` : '';
-    return text(`Painted ${type} gradient (${stops.length} stops${stepsNote}${ditherNote})${a.shape ? ` inside ${a.shape}` : ''} on layer "${c.layers[li].name}".`);
+    return text(`Painted ${type} gradient (${stops.length} stops)${a.shape ? ` inside ${a.shape}` : ''} on layer "${c.layers[li].name}".`);
+  }
+
+  setPoseGuideTool(a = {}) {
+    const c = this.requireCanvas();
+    const preset = a.preset ?? 'stand';
+    if (preset === 'off') {
+      this.poseGuide = null;
+      return text('Pose guide cleared.');
+    }
+    const pose = buildPoseGuide(a, c.width, c.height);
+    this.poseGuide = pose;
+    let stampedNote = '';
+    if (a.stampLayer) {
+      const name = String(a.stampLayer).trim();
+      let li = c.layers.findIndex((l) => l.name.toLowerCase() === name.toLowerCase());
+      if (li < 0) li = c.addLayer(name, 1);
+      c.onLayer(li, () => {
+        paintPoseGuideOnCanvas(c, pose, a.opacity != null ? +a.opacity : 0.45);
+        c.layers[li] = { ...c.layers[li], ops: [] };
+      });
+      this.recorder.frame(c);
+      stampedNote = ` Stamped blueprint mannequin onto layer "${c.layers[li].name}".`;
+    }
+    return text(`Pose guide set (${pose.preset}, ${pose.proportion}, height=${pose.height}px, yaw=${pose.yaw}°). View overlay with view_canvas({ guides: true }).${stampedNote}\n${JSON.stringify({
+      preset: pose.preset,
+      proportion: pose.proportion,
+      bounds: pose.bounds,
+      headOval: pose.headOval,
+      joints: pose.joints,
+    }, null, 1)}`);
+  }
+
+  drawLightTool(a = {}) {
+    const c = this.requireCanvas();
+    const kind = a.kind ?? 'pool';
+    if (!LIGHT_KINDS.includes(kind)) throw new Error(`Unknown light kind "${kind}". Choose one of: ${LIGHT_KINDS.join(', ')}`);
+    const color = a.color != null ? this.parseColor(a.color) : [...this.color];
+    const coreColor = a.coreColor != null ? this.parseColor(a.coreColor) : undefined;
+    const xforms = a.symmetry === false ? symmetryTransforms(null, c.width, c.height) : symmetryTransforms(this.symmetry, c.width, c.height);
+    const li = a.layer == null ? c.active : c.layerIndex(a.layer);
+    const run = () => {
+      for (const xf of xforms) {
+        const mapped = { ...a, kind, color, ...(coreColor && { coreColor }) };
+        if (kind === 'beam') {
+          const pts = Array.isArray(a.points) && a.points.length >= 2
+            ? a.points.map((p) => (Array.isArray(p) ? [+p[0], +p[1]] : [+p.x, +p.y]))
+            : [[+(a.x0 ?? c.width * 0.15), +(a.y0 ?? c.height * 0.5)], [+(a.x1 ?? c.width * 0.85), +(a.y1 ?? c.height * 0.5)]];
+          mapped.points = pts.map((pt) => xf.mapPoint(pt));
+        } else {
+          const [mx, my] = xf.mapPoint([a.cx != null ? +a.cx : c.width / 2, a.cy != null ? +a.cy : c.height / 2]);
+          mapped.cx = mx; mapped.cy = my;
+          if (a.angle != null || xf.rotateDeg) mapped.angle = (xf.reflect ? -(+(a.angle || 0)) : +(a.angle || 0)) + xf.rotateDeg;
+        }
+        paintLightOnCanvas(c, mapped);
+      }
+      c.layers[li] = { ...c.layers[li], ops: [] };
+    };
+    if (a.layer == null) { c.snapshot(); run(); } else c.onLayer(li, run);
+    return text(`Painted ${kind} light (${a.blend ?? 'add'}) on layer "${c.layers[li].name}"${xforms.length > 1 ? ` (${this.symmetry.mode} symmetry ×${xforms.length})` : ''}.`);
+  }
+
+  drawTextureTool(a = {}) {
+    const c = this.requireCanvas();
+    const kind = a.kind ?? 'clouds';
+    if (!TEXTURE_KINDS.includes(kind)) throw new Error(`Unknown texture kind "${kind}". Choose one of: ${TEXTURE_KINDS.join(', ')}`);
+    const color = a.color != null ? this.parseColor(a.color) : [...this.color];
+    const secondaryColor = a.secondaryColor != null ? this.parseColor(a.secondaryColor) : null;
+    let shapeArgs = undefined;
+    if (a.shape) {
+      const g = shapeGeometry(a.shape, a, a.points);
+      shapeArgs = shapeOpArgs(a.shape, a, g);
+    }
+    const li = a.layer == null ? c.active : c.layerIndex(a.layer);
+    const run = () => {
+      paintTextureOnCanvas(c, { ...a, kind, color, secondaryColor, ...(a.shape && { shape: a.shape, shapeArgs }) });
+      c.layers[li] = { ...c.layers[li], ops: [] };
+    };
+    if (a.layer == null) { c.snapshot(); run(); } else c.onLayer(li, run);
+    return text(`Painted ${kind} texture (seed=${a.seed ?? 1}${a.tileable ? ', tileable' : ''})${a.shape ? ` inside ${a.shape}` : ''} on layer "${c.layers[li].name}".`);
+  }
+
+  drawScatterTool(a = {}) {
+    const c = this.requireCanvas();
+    const kind = a.kind ?? 'petals';
+    if (!SCATTER_KINDS.includes(kind)) throw new Error(`Unknown scatter kind "${kind}". Choose one of: ${SCATTER_KINDS.join(', ')}`);
+    const color = a.color != null ? this.parseColor(a.color) : undefined;
+    const colors = Array.isArray(a.colors) && a.colors.length ? a.colors.map((col) => this.parseColor(col)) : undefined;
+    let shapeArgs = undefined;
+    if (a.shape) {
+      const g = shapeGeometry(a.shape, a, a.points);
+      shapeArgs = shapeOpArgs(a.shape, a, g);
+    }
+    const li = a.layer == null ? c.active : c.layerIndex(a.layer);
+    let res = { count: 0 };
+    const run = () => {
+      res = paintScatterOnCanvas(c, { ...a, kind, ...(color && { color }), ...(colors && { colors }), ...(a.shape && { shape: a.shape, shapeArgs }) });
+      c.layers[li] = { ...c.layers[li], ops: [] };
+    };
+    if (a.layer == null) { c.snapshot(); run(); } else c.onLayer(li, run);
+    return text(`Scattered ${res.count} ${kind} element(s) (seed=${a.seed ?? 1})${a.shape ? ` inside ${a.shape}` : ''} on layer "${c.layers[li].name}".`);
   }
 
   drawTextTool(a = {}) {
@@ -1907,17 +2068,13 @@ export class DrawingBoard {
   layerEffectTool(a = {}) {
     const effect = a.effect ?? 'outline';
     if (!['outline', 'shadow', 'glow'].includes(effect)) throw new Error('effect must be "outline", "shadow" or "glow"');
-    const crisp = !!a.crisp;
-    const connectivity = a.connectivity != null ? +a.connectivity : 4;
-    if (crisp && connectivity !== 4 && connectivity !== 8) throw new Error('connectivity must be 4 or 8');
-    const size = a.size != null ? +a.size : (crisp ? 1 : 6);
-    const blur = a.blur != null ? +a.blur : (crisp || effect === 'outline' ? 0 : 4);
+    const size = a.size != null ? +a.size : 6;
+    const blur = a.blur != null ? +a.blur : (effect === 'outline' ? 0 : 4);
     const dx = a.dx != null ? +a.dx : 0;
     const dy = a.dy != null ? +a.dy : (effect === 'shadow' ? 4 : 0);
     const color = a.color != null ? this.parseColor(a.color) : (effect === 'shadow' ? [0, 0, 0, 115] : [255, 255, 255, 255]);
     const opacity = a.opacity != null ? +a.opacity : 1;
     const allVisible = a.layer === 'all';
-    const crispProps = crisp ? { crisp: true, connectivity } : {};
 
     const applyOnCanvas = (c) => {
       if (allVisible) {
@@ -1930,7 +2087,7 @@ export class DrawingBoard {
           c.layers[targetIdx] = { ...c.layers[targetIdx], visible: saved };
           c.onLayer(targetIdx, () => {
             c.clearLayer();
-            c.applyLayerEffect(src, { effect, size, blur, dx, dy, color, opacity, ...crispProps, behind: true }, targetIdx);
+            c.applyLayerEffect(src, { effect, size, blur, dx, dy, color, opacity, behind: true }, targetIdx);
           });
         } else {
           const src = c.composite();
@@ -1942,20 +2099,20 @@ export class DrawingBoard {
           c.layers.splice(insertAt, 0, { name, visible: true, opacity: 1, data: new Uint8ClampedArray(c.width * c.height * 4), ops: [] });
           if (c.active >= insertAt) c.active++;
           targetIdx = insertAt;
-          c.applyLayerEffect(src, { effect, size, blur, dx, dy, color, opacity, ...crispProps, behind: false }, targetIdx);
+          c.applyLayerEffect(src, { effect, size, blur, dx, dy, color, opacity, behind: false }, targetIdx);
         }
-        return `Applied ${crisp ? 'crisp ' : ''}${effect} (size ${size}px) from all visible layers onto layer "${c.layers[targetIdx].name}".`;
+        return `Applied ${effect} (size ${size}px) from all visible layers onto layer "${c.layers[targetIdx].name}".`;
       }
       const srcIdx = c.layerIndex(a.layer);
       const dstIdx = a.targetLayer != null ? c.layerIndex(a.targetLayer) : srcIdx;
       const srcPx = layerPixels(c.layers[srcIdx]);
-      const op = { type: 'effect', effect, size, blur, dx, dy, color, opacity, ...crispProps, behind: true };
+      const op = { type: 'effect', effect, size, blur, dx, dy, color, opacity, behind: true };
       c.onLayer(dstIdx, () => {
         c.applyLayerEffect(srcPx, op, dstIdx);
         if (dstIdx === srcIdx) pushLayerOp(c, op, dstIdx);
         else c.layers[dstIdx] = { ...c.layers[dstIdx], ops: [] };
       });
-      return `Applied ${crisp ? 'crisp ' : ''}${effect} (size ${size}px) ${dstIdx === srcIdx ? `behind layer "${c.layers[srcIdx].name}"` : `from "${c.layers[srcIdx].name}" onto "${c.layers[dstIdx].name}"`}.`;
+      return `Applied ${effect} (size ${size}px) ${dstIdx === srcIdx ? `behind layer "${c.layers[srcIdx].name}"` : `from "${c.layers[srcIdx].name}" onto "${c.layers[dstIdx].name}"`}.`;
     };
 
     if (a.allFrames) {
@@ -1995,8 +2152,23 @@ export class DrawingBoard {
     const from = { dx: 0, dy: 0, scaleX: 1, scaleY: 1, rotate: 0, opacity: srcLayer.opacity, ...(a.from || {}) };
     const to = { dx: from.dx, dy: from.dy, scaleX: from.scaleX, scaleY: from.scaleY, rotate: from.rotate, opacity: from.opacity, ...(a.to || {}) };
     const easing = a.easing ?? 'linear';
+    if (!EASINGS.includes(easing)) throw new Error(`Unknown easing "${easing}". Choose one of: ${EASINGS.join(', ')}`);
     const count = endFrame - startFrame + 1;
     const denom = a.seamless ? count : Math.max(1, count - 1);
+
+    const trailCfg = a.trail
+      ? {
+          count: Math.max(1, Math.min(8, Math.round(+(a.trail?.count ?? 3)))),
+          opacity: Math.max(0.05, Math.min(0.9, +(a.trail?.opacity ?? 0.35))),
+          tint: a.trail?.tint != null ? this.parseColor(a.trail.tint) : null,
+        }
+      : null;
+    const shakeCfg = a.shake
+      ? (typeof a.shake === 'number'
+          ? { amplitude: Math.max(0, a.shake), seed: 1, decay: true }
+          : { amplitude: Math.max(0, +(a.shake.amplitude ?? 0)), seed: Math.floor(+(a.shake.seed ?? 1)), decay: a.shake.decay !== false })
+      : null;
+    const trailHistory = [];
 
     for (let f = startFrame; f <= endFrame; f++) {
       const idx = f - 1;
@@ -2011,9 +2183,16 @@ export class DrawingBoard {
       const rawT = (f - startFrame) / denom;
       const w = easeValue(easing, rawT);
       const lerp = (u, v) => u + (v - u) * w;
+      let sx = 0, sy = 0;
+      if (shakeCfg && shakeCfg.amplitude > 0) {
+        const sr = new Rng(shakeCfg.seed + (f - startFrame) * 7919);
+        const amp = shakeCfg.amplitude * (shakeCfg.decay ? (1 - rawT) : 1);
+        sx = sr.range(-amp, amp);
+        sy = sr.range(-amp, amp);
+      }
       const mode = fc.transformLayer(li, {
-        dx: lerp(from.dx, to.dx),
-        dy: lerp(from.dy, to.dy),
+        dx: lerp(from.dx, to.dx) + sx,
+        dy: lerp(from.dy, to.dy) + sy,
         scaleX: lerp(from.scaleX, to.scaleX),
         scaleY: lerp(from.scaleY, to.scaleY),
         rotate: lerp(from.rotate, to.rotate),
@@ -2021,10 +2200,39 @@ export class DrawingBoard {
         anchor: a.anchor,
         wrap: !!a.wrap,
       }, srcLayer);
+      if (trailCfg) {
+        const curPx = layerPixels(fc.layers[li]).slice();
+        if (trailHistory.length) {
+          const acc = new Uint8ClampedArray(curPx.length);
+          const recent = trailHistory.slice(-trailCfg.count);
+          for (let ti = 0; ti < recent.length; ti++) {
+            const age = recent.length - ti; // oldest first, nearest last
+            const ghostOp = trailCfg.opacity * (1 - (age - 1) / (trailCfg.count + 0.5));
+            let gPx = recent[ti];
+            if (trailCfg.tint) {
+              const tinted = new Uint8ClampedArray(gPx.length);
+              const tc = trailCfg.tint;
+              for (let p = 0; p < gPx.length; p += 4) {
+                if (gPx[p + 3] === 0) continue;
+                tinted[p] = Math.round(gPx[p] * 0.4 + tc[0] * 0.6);
+                tinted[p + 1] = Math.round(gPx[p + 1] * 0.4 + tc[1] * 0.6);
+                tinted[p + 2] = Math.round(gPx[p + 2] * 0.4 + tc[2] * 0.6);
+                tinted[p + 3] = gPx[p + 3];
+              }
+              gPx = tinted;
+            }
+            over(acc, gPx, ghostOp);
+          }
+          over(acc, curPx, 1);
+          fc.layers[li] = { ...fc.layers[li], data: acc, ops: [] };
+        }
+        trailHistory.push(curPx);
+      }
       if (f === startFrame) this.log(`tween_frames "${layerName}" ${startFrame}..${endFrame}: ${mode === 'ops' ? 're-stroking held ops' : mode === 'wrap' ? 'wrapping pixels' : 'warping pixels'}`);
       if (fc !== this.canvas) fc.pack();
     }
-    return text(`Tweened layer "${layerName}" across frames ${startFrame}..${endFrame} (${count} frames, easing=${easing}${a.seamless ? ', seamless' : ''}).`);
+    const extras = [a.seamless && 'seamless', trailCfg && `trail=${trailCfg.count}`, shakeCfg && `shake=${shakeCfg.amplitude}px`].filter(Boolean).join(', ');
+    return text(`Tweened layer "${layerName}" across frames ${startFrame}..${endFrame} (${count} frames, easing=${easing}${extras ? `, ${extras}` : ''}).`);
   }
 
   viewCanvasTool(a = {}) {
@@ -2129,7 +2337,7 @@ export class DrawingBoard {
 
     if (a.guides) {
       scaled = scaled.slice();
-      overlayGuides(scaled, outW, outH, ox, oy, scale, c, this.symmetry);
+      overlayGuides(scaled, outW, outH, ox, oy, scale, c, this.symmetry, this.poseGuide);
     }
 
     const png = encodePNG(outW, outH, scaled);
@@ -2266,8 +2474,8 @@ function mapShapeForSymmetry(shape, a, baseG, xf) {
   };
 }
 
-/** Non-destructively draw active symmetry guide lines and selection border onto a scaled view_canvas PNG buffer. */
-function overlayGuides(px, outW, outH, ox, oy, scale, c, sym) {
+/** Non-destructively draw active symmetry guide lines, selection border, and 3D pose mannequin onto a scaled view_canvas PNG buffer. */
+function overlayGuides(px, outW, outH, ox, oy, scale, c, sym, poseGuide = null) {
   const put = (x, y, col, k = 0.85) => {
     const ix = Math.round(x), iy = Math.round(y);
     if (ix < 0 || iy < 0 || ix >= outW || iy >= outH) return;
@@ -2320,16 +2528,44 @@ function overlayGuides(px, outW, outH, ox, oy, scale, c, sym) {
       }
     }
   }
+  if (poseGuide) {
+    overlayPoseGuide(px, outW, outH, ox, oy, scale, poseGuide);
+  }
 }
 
 function easeValue(easing, t) {
   const u = Math.max(0, Math.min(1, t));
-  if (easing === 'ease_in') return u * u;
-  if (easing === 'ease_out') return 1 - (1 - u) * (1 - u);
-  if (easing === 'ease_in_out') return u < 0.5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2;
-  if (easing === 'ping_pong') return 0.5 - 0.5 * Math.cos(u * Math.PI * 2);
-  if (easing === 'sine') return Math.sin(u * Math.PI * 2);
-  return u;
+  switch (easing) {
+    case 'ease_in': return u * u;
+    case 'ease_out': return 1 - (1 - u) * (1 - u);
+    case 'ease_in_out': return u < 0.5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2;
+    case 'ease_in_cubic': return u * u * u;
+    case 'ease_out_cubic': return 1 - (1 - u) ** 3;
+    case 'ease_in_out_cubic': return u < 0.5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2;
+    case 'ease_in_quart': return u ** 4;
+    case 'ease_out_quart': return 1 - (1 - u) ** 4;
+    case 'ease_out_expo': return u >= 1 ? 1 : 1 - 2 ** (-10 * u);
+    case 'ease_out_back': {
+      const c1 = 1.70158, c3 = c1 + 1;
+      return 1 + c3 * (u - 1) ** 3 + c1 * (u - 1) ** 2;
+    }
+    case 'ease_out_elastic': {
+      if (u <= 0 || u >= 1) return u;
+      return 2 ** (-10 * u) * Math.sin((u * 10 - 0.75) * ((2 * Math.PI) / 3)) + 1;
+    }
+    case 'ease_out_bounce': {
+      const n1 = 7.5625, d1 = 2.75;
+      if (u < 1 / d1) return n1 * u * u;
+      if (u < 2 / d1) { const k = u - 1.5 / d1; return n1 * k * k + 0.75; }
+      if (u < 2.5 / d1) { const k = u - 2.25 / d1; return n1 * k * k + 0.9375; }
+      const k = u - 2.625 / d1;
+      return n1 * k * k + 0.984375;
+    }
+    case 'bump': return Math.sin(u * Math.PI);
+    case 'ping_pong': return 0.5 - 0.5 * Math.cos(u * Math.PI * 2);
+    case 'sine': return Math.sin(u * Math.PI * 2);
+    default: return u;
+  }
 }
 
 function upscaleNearest(data, w, h, scale) {
