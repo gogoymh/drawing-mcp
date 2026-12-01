@@ -1,13 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { connect } from './client.js';
+import { connectPreview } from './client.js';
 import { decodePNG } from '../src/png.js';
 
 /** Start a server with a white 40x30 canvas and its preview URL. */
 async function setup() {
-  const c = await connect();
-  const r = await c.call('new_canvas', { width: 40, height: 30, subject: 'house', background: 'white' });
-  const url = r.content[0].text.match(/http:\/\/127\.0\.0\.1:\d+\//)[0];
+  const { c, url } = await connectPreview({ width: 40, height: 30, subject: 'house', background: 'white' });
   const post = async (path, body = {}) => fetch(url + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const list = async () => (await fetch(url + 'feedback')).json();
   const png = async (path) => { const r = await fetch(url + path); return r.ok ? decodePNG(Buffer.from(await r.arrayBuffer())) : r.status; };
