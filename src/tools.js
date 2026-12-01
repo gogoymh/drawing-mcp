@@ -298,6 +298,8 @@ export const TOOLS = [
         symmetry: { type: 'boolean', description: 'Set false to temporarily bypass active symmetry guide for this stroke' },
         ...inlinePaintProps,
         angle: { type: 'number', description: 'Optional nib angle in degrees for flat brushes' },
+        outline: { ...colorSchema, description: 'Line colour drawn around each stroke in the same call: an inked hair lock, ribbon or cel shape (e.g. ink brush, pressure 1 to 0.1, outline "#221e1c")' },
+        outlineWidth: { type: 'number', minimum: 0.5, maximum: 32, default: 3, description: 'Outline thickness in px' },
       },
     },
   },
@@ -577,6 +579,7 @@ export const TOOLS = [
         color: { ...colorSchema, description: 'Effect color (default "white" for outline/glow, semi-transparent black for shadow)' },
         opacity: { type: 'number', minimum: 0, maximum: 1, default: 1 },
         allFrames: { type: 'boolean', default: false, description: 'In animation mode, apply this effect to every frame (1..N) in one call' },
+        except: { type: 'array', items: layerRef, description: 'Layers where the effect is left out: e.g. outline bangs with except=["hair"] so no line is drawn where hair meets hair, only against skin and background' },
       },
     },
   },
@@ -1862,7 +1865,9 @@ export class DrawingBoard {
         else if (item.type === 'text') summaries.push(`[${i + 1}] ${tool}: ${item.text.split('\n')[0]}`);
       }
     }
-    const body = `Completed ${steps.length} batch step(s). ${this.status()}\n${summaries.slice(-12).join('\n')}`;
+    // Every step's first line (long batches keep the first 5 and the last 40) so results like pick_color are never cut.
+    const shown = summaries.length > 45 ? [...summaries.slice(0, 5), `… ${summaries.length - 45} more …`, ...summaries.slice(-40)] : summaries;
+    const body = `Completed ${steps.length} batch step(s). ${this.status()}\n${shown.join('\n')}`;
     return { content: [...images, { type: 'text', text: body }] };
   }
 
@@ -1891,6 +1896,10 @@ export class DrawingBoard {
     const { brushName, brush, color } = this.resolveStyle(a, true);
     const li = a.layer == null ? c.active : c.layerIndex(a.layer);
     const curveMeta = { ...(a.curve && { curve: a.curve }), ...(a.smooth && { smooth: a.smooth }), ...(closed && { closed: true }) };
+    // Outline: the same path painted wider in the line colour first, so the stroke sits inside a clean inked edge.
+    const lineColor = a.outline != null ? this.parseColor(a.outline) : null;
+    const lineW = Math.max(0.5, Math.min(32, +(a.outlineWidth ?? 3)));
+    const inked = (b) => ({ ...b, size: b.size + lineW * 2, opacity: 1, hardness: Math.max(b.hardness ?? 0.9, 0.9) });
     let totalStrokes = 0;
     const run = () => {
       if (xforms.length > 1 && brush.tip === 'flat') {
@@ -1900,6 +1909,11 @@ export class DrawingBoard {
           const bAngle = (xf.reflect ? -(brush.angle ?? 45) : (brush.angle ?? 45)) + xf.rotateDeg;
           const xfBrush = { ...brush, angle: bAngle };
           const seeds = xfClean.map(() => ++c.strokeCount);
+          if (lineColor) {
+            const lb = inked(xfBrush);
+            xfClean.forEach((s, k) => c.stroke(s, lb, lineColor, seeds[k]));
+            pushLayerOp(c, { type: 'stroke', brushName, brush: lb, color: [...lineColor], strokes: xfClean, rawStrokes: xfRaw, seeds, ...curveMeta }, li);
+          }
           xfClean.forEach((s, k) => { c.stroke(s, xfBrush, color, seeds[k]); this.recorder.frame(c); });
           pushLayerOp(c, { type: 'stroke', brushName, brush: xfBrush, color: [...color], strokes: xfClean, rawStrokes: xfRaw, seeds, ...curveMeta }, li);
           totalStrokes += xfClean.length;
@@ -1908,13 +1922,18 @@ export class DrawingBoard {
         const allClean = xforms.flatMap((xf) => clean.map((s) => s.map(xf.mapPoint)));
         const allRaw = xforms.flatMap((xf) => raw.map((s) => s.map(xf.mapPoint)));
         const seeds = allClean.map(() => ++c.strokeCount);
+        if (lineColor) {
+          const lb = inked(brush);
+          allClean.forEach((s, k) => c.stroke(s, lb, lineColor, seeds[k]));
+          pushLayerOp(c, { type: 'stroke', brushName, brush: lb, color: [...lineColor], strokes: allClean, rawStrokes: allRaw, seeds, ...curveMeta }, li);
+        }
         allClean.forEach((s, k) => { c.stroke(s, brush, color, seeds[k]); this.recorder.frame(c); });
         pushLayerOp(c, { type: 'stroke', brushName, brush: { ...brush }, color: [...color], strokes: allClean, rawStrokes: allRaw, seeds, ...curveMeta }, li);
         totalStrokes = allClean.length;
       }
     };
     if (a.layer == null) { c.snapshot(); run(); } else c.onLayer(li, run);
-    return text(`Drew ${totalStrokes} stroke(s) with ${brushName}${xforms.length > 1 ? ` (${this.symmetry.mode} symmetry ×${xforms.length})` : ''}.`);
+    return text(`Drew ${totalStrokes} stroke(s) with ${brushName}${lineColor ? ` and a ${lineW}px outline` : ''}${xforms.length > 1 ? ` (${this.symmetry.mode} symmetry ×${xforms.length})` : ''}.`);
   }
 
   drawGradientTool(a = {}) {
@@ -2150,9 +2169,15 @@ export class DrawingBoard {
       const dstIdx = a.targetLayer != null ? c.layerIndex(a.targetLayer) : srcIdx;
       const srcPx = layerPixels(c.layers[srcIdx]);
       const op = { type: 'effect', effect, size, blur, dx, dy, color, opacity, behind: true };
+      const except = (Array.isArray(a.except) ? a.except : a.except != null ? [a.except] : []).map((l) => c.layerIndex(l)).filter((i) => i !== srcIdx);
+      if (except.length) { // alpha of the layers where the effect must not land
+        const W = c.width, mask = new Float32Array(W * c.height);
+        for (const i of except) { const px = layerPixels(c.layers[i]); for (let k = 0; k < mask.length; k++) mask[k] = Math.max(mask[k], px[k * 4 + 3] / 255); }
+        op.exceptMask = mask;
+      }
       c.onLayer(dstIdx, () => {
         c.applyLayerEffect(srcPx, op, dstIdx);
-        if (dstIdx === srcIdx) pushLayerOp(c, op, dstIdx);
+        if (dstIdx === srcIdx && !except.length) pushLayerOp(c, op, dstIdx);
         else c.layers[dstIdx] = { ...c.layers[dstIdx], ops: [] };
       });
       return `Applied ${effect} (size ${size}px) ${dstIdx === srcIdx ? `behind layer "${c.layers[srcIdx].name}"` : `from "${c.layers[srcIdx].name}" onto "${c.layers[dstIdx].name}"`}.`;

@@ -1241,6 +1241,7 @@ export class Canvas {
   /** Apply an outline (sticker border), drop shadow or outer glow to layer `index` (or composite onto `targetIndex`). */
   applyLayerEffect(srcPixels, opts, targetIndex = this.active) {
     const fx = renderLayerEffect(srcPixels, this.width, this.height, opts);
+    if (opts.exceptMask) for (let k = 0; k < opts.exceptMask.length; k++) if (opts.exceptMask[k] > 0) fx[k * 4 + 3] = Math.round(fx[k * 4 + 3] * (1 - opts.exceptMask[k]));
     const dst = this.layers[targetIndex];
     const base = dst.data.slice();
     // Effect goes UNDER existing paint when applied in-place on the source layer; OVER when written to a dedicated backing layer.
