@@ -390,7 +390,7 @@ export const TOOLS = [
   },
   {
     name: 'draw_scatter',
-    description: 'Scatter deterministic seeded organic elements, atmospheric particles, or branching natural paths in one call: "petals" (cherry blossoms/petals), "leaves", "snow", "rain" (angled streaks), "sparks" (glowing embers), "bubbles" (glossy specular bubbles), "stars" (night starfield + twinkles), "bokeh" (out-of-focus light discs), "dust" (fireflies/floating motes), or "branch" (organic recursive lightning bolts, tree twigs, roots, or cracks with forks). Honors selection and alphaLock.',
+    description: 'Scatter deterministic seeded organic elements, atmospheric particles, or branching natural paths in one call: "petals" (cherry blossoms/petals), "leaves", "snow", "rain" (angled streaks), "sparks" (glowing embers), "bubbles" (glossy specular bubbles), "stars" (night starfield + twinkles), "bokeh" (out-of-focus light discs), "dust" (fireflies/floating motes), or "branch" (organic recursive lightning bolts, tree twigs, roots, or cracks with forks), or "cloud" (one anime-style cumulus filling area: puffy lit top, flat blue-shaded base; colors=[lit, shade], count = puffs, size = puff radius range, change seed for a new shape). Honors selection and alphaLock.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1683,9 +1683,8 @@ export class DrawingBoard {
       this.customPalette[key] = [...rgba];
       saved = key;
     }
-    return text(JSON.stringify({
-      x, y, radius, rgba, hex: rgbaToHex(rgba), hsl: formatHsl(rgba), selected: select, ...(saved && { savedAs: saved }),
-    }, null, 1));
+    // One line, so batch summaries show the picked color too.
+    return text(JSON.stringify({ x, y, radius, rgba, hex: rgbaToHex(rgba), hsl: formatHsl(rgba), selected: select, ...(saved && { savedAs: saved }) }));
   }
 
   managePaletteTool(a = {}) {

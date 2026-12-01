@@ -13,7 +13,7 @@ const smoothstep = (e0, e1, x) => {
 
 export const LIGHT_KINDS = ['pool', 'beam', 'ring', 'sparkle', 'flare'];
 export const TEXTURE_KINDS = ['clouds', 'watercolor', 'grain', 'wood', 'marble', 'foliage', 'ripples'];
-export const SCATTER_KINDS = ['petals', 'leaves', 'snow', 'rain', 'sparks', 'bubbles', 'stars', 'bokeh', 'dust', 'branch'];
+export const SCATTER_KINDS = ['petals', 'leaves', 'snow', 'rain', 'sparks', 'bubbles', 'stars', 'bokeh', 'dust', 'branch', 'cloud'];
 
 /** Fast deterministic seeded PRNG (Mulberry32). */
 export class Rng {
@@ -599,6 +599,82 @@ export function paintScatterOnCanvas(canvas, opts = {}) {
       drawTaperedPath(canvas, fPts, fw, Math.max(0.6, fw * 0.2), rng.pick(palette), opacity * 0.88, glow * 0.7);
     }
     return { count: 1 + forkCount };
+  }
+
+  // Cumulus cloud: one puffy cloud filling `area`, lit from above with a flat, shaded base.
+  if (kind === 'cloud') {
+    const area = opts.area || { x: 0, y: 0, width: W, height: H };
+    const ax = +area.x || 0, ay = +area.y || 0;
+    const aw = Math.max(8, +(area.width ?? W)), ah = Math.max(8, +(area.height ?? H));
+    const lit = palette[0] && opts.colors ? palette[0] : (opts.color || [252, 252, 251, 255]);
+    const shade = Array.isArray(opts.colors) && opts.colors[1] ? opts.colors[1] : [150, 192, 232, 255];
+    const n = Math.max(3, Math.min(160, Math.round(+(opts.count ?? Math.min(60, 10 + (aw / ah) * 10)))));
+    const rMin = Array.isArray(opts.size) ? +opts.size[0] : ah * 0.1;
+    const rMax = Array.isArray(opts.size) ? +opts.size[1] : (opts.size != null ? +opts.size : ah * 0.3);
+    const baseY = ay + ah;
+    const puffs = [];
+    // Crown: puffs strung along a dome so the silhouette stays one connected mass.
+    for (let i = 0; i < n; i++) {
+      const u = clamp01((i + rng.range(0.1, 0.9)) / n * 0.92 + 0.04), r = rng.range(rMin, rMax);
+      const crown = baseY - ah * (0.3 + 0.7 * Math.sin(Math.PI * u) ** 0.9) * rng.range(0.82, 1);
+      puffs.push({ x: ax + aw * u, y: crown + r, r });
+    }
+    const crown = puffs.slice();
+    // Body: large overlapping puffs that fill everything between the crown and the flat base.
+    const fills = Math.max(3, Math.round(aw / (ah * 0.28)));
+    for (let i = 0; i < fills; i++) {
+      const u = (i + 0.5) / fills, r = ah * rng.range(0.32, 0.42) * (0.55 + 0.45 * Math.sin(Math.PI * u));
+      puffs.push({ x: ax + aw * u, y: baseY - r * 0.6, r });
+    }
+    const x0 = Math.max(0, Math.floor(ax - rMax)), x1 = Math.min(W - 1, Math.ceil(ax + aw + rMax));
+    const y0 = Math.max(0, Math.floor(ay - rMax)), y1 = Math.min(H - 1, Math.ceil(baseY));
+    // Cauliflower fringe: small puffs riding on the upper rim of the bigger ones.
+    const big = puffs.slice();
+    for (const p of big) {
+      if (p.y > baseY - p.r) continue;
+      const k = 2 + Math.floor(rng.next() * 3);
+      for (let j = 0; j < k; j++) {
+        const a = -Math.PI / 2 + rng.range(-1.1, 1.1), r = p.r * rng.range(0.22, 0.4);
+        puffs.push({ x: p.x + Math.cos(a) * (p.r - r * 0.55), y: p.y + Math.sin(a) * (p.r - r * 0.55), r, fringe: true });
+      }
+    }
+    // Light follows the silhouette: bright under the bumpy top, shading toward the base colour.
+    const top = new Float32Array(x1 - x0 + 1).fill(Infinity);
+    for (let x = x0; x <= x1; x++) {
+      const px = x + 0.5;
+      for (const p of puffs) { const dx = px - p.x; if (Math.abs(dx) < p.r) top[x - x0] = Math.min(top[x - x0], p.y - Math.sqrt(p.r * p.r - dx * dx)); }
+    }
+    { // smooth the crown line so lighting does not band at puff joins
+      const rad = Math.max(2, Math.round(ah * 0.08)), src = top.slice();
+      for (let i = 0; i < top.length; i++) {
+        let sum = 0, cnt = 0;
+        for (let j = Math.max(0, i - rad); j <= Math.min(top.length - 1, i + rad); j++) if (Number.isFinite(src[j])) { sum += src[j]; cnt++; }
+        if (cnt) top[i] = sum / cnt;
+      }
+    }
+    const col = [0, 0, 0, 255];
+    for (let y = y0; y <= y1; y++) {
+      const py = y + 0.5;
+      for (let x = x0; x <= x1; x++) {
+        const px = x + 0.5;
+        let sdf = Infinity;
+        for (const p of puffs) { const d = Math.hypot(px - p.x, py - p.y) - p.r; if (d < sdf) sdf = d; }
+        const cov = clamp01(0.5 - sdf) * clamp01(baseY - py + 0.5);
+        if (cov <= 0) continue;
+        const depthBelow = (py - top[x - x0]) / ah, height = (py - ay) / ah;
+        let light = 1 - smoothstep(0.12, 0.85, depthBelow) * 0.65 - smoothstep(0.55, 1, height) * 0.35;
+        // Volume: each crown puff shades softly on its underside, so the bumps read as round masses, not a cutout.
+        for (const p of crown) {
+          const dx = px - p.x, dy = py - p.y, d2 = dx * dx + dy * dy;
+          if (d2 >= p.r * p.r) continue;
+          light -= smoothstep(0.15, 0.95, dy / p.r) * (1 - smoothstep(0.7, 1, Math.sqrt(d2) / p.r)) * 0.16;
+        }
+        light = clamp01(light);
+        for (let k = 0; k < 3; k++) col[k] = shade[k] + (lit[k] - shade[k]) * light;
+        canvas.blend((y * W + x) * 4, col, cov * opacity, false);
+      }
+    }
+    return { count: puffs.length };
   }
 
   // Area & optional shape clip

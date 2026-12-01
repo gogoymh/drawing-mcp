@@ -36,7 +36,7 @@ When people draw, they don't get the picture in one go. They sketch, block in co
 | **🖌️ Real Studio Brushes &amp; Pressure** | 25 painterly brushes (`ink`, `oil`, `watercolor`, `charcoal`, `neon`, `smudge`…) with `[x, y, pressure]` curves and symmetry guides. Shapes are painted by hand, not stamped. |
 | **👀 Live Preview &amp; Visual Feedback** | Every stroke streams live to a browser canvas over SSE. Click a spot or drag a box to leave feedback; the agent fixes it and returns before/after crops. |
 | **📐 Pure Vector SVG &amp; Global Text** | Export layered, zero-raster scalable SVGs (`save_svg`, live `/canvas.svg`) and render typography in **any script** — Latin, CJK, Arabic/RTL, Hindi, Thai, Cyrillic, Greek &amp; Emoji. |
-| **✨ Lighting, Textures &amp; 3D Pose Guides** | Paint luminous additive glows, beams, halos &amp; lens flares (`draw_light`), FBM organic textures (`draw_texture`), seeded petals/snow/rain/bokeh/branches (`draw_scatter`), and 3D-to-2D articulated character mannequin guides (`set_pose_guide`). |
+| **✨ Lighting, Textures &amp; 3D Pose Guides** | Paint luminous additive glows, beams, halos &amp; lens flares (`draw_light`), FBM organic textures (`draw_texture`), seeded petals/snow/rain/bokeh/branches and anime cumulus clouds (`draw_scatter`), and 3D-to-2D articulated character mannequin guides (`set_pose_guide`). |
 | **🎬 Frame Animation &amp; 2K Video** | Build multi-layer animations with `tween_frames` (punchy easings, motion trails, camera shake), per-frame `durationMs` holds, onion skinning, and `allFrames` effects. Export transparent WebP/APNG stickers, looping GIFs, or 2K H.264 MP4 shorts. |
 | **⚡ Zero Runtime Dependencies** | Plain ES modules on Node ≥ 18 with pure-JS PNG, APNG, GIF &amp; SVG encoders. Only optional `ffmpeg` (MP4) and `img2webp` (WebP). |
 | **🔌 Works With Any MCP Client** | Plug into Claude, Codex, Antigravity, Grok, Muse, OpenClaw, Hermes, Cursor, or any other Model Context Protocol host. |
@@ -283,7 +283,7 @@ flowchart LR
 | `draw_gradient` | Multi-stop smooth `linear` or `radial` gradient across the canvas or clipped inside a shape |
 | `draw_light` | Luminous painterly lighting (`pool`, `beam`, `ring`, `sparkle`, `flare`) with `add`/`screen`/`normal` blending, symmetry, and selection support |
 | `draw_texture` | Deterministic FBM procedural organic textures (`clouds`, `watercolor`, `grain`, `wood`, `marble`, `foliage`, `ripples`) with optional `tileable` seamless wrapping and `shape` clipping |
-| `draw_scatter` | Deterministic seeded organic scatter &amp; branching (`petals`, `leaves`, `snow`, `rain`, `sparks`, `bubbles`, `stars`, `bokeh`, `dust`, `branch` lightning/twigs/cracks) |
+| `draw_scatter` | Deterministic seeded organic scatter &amp; branching (`petals`, `leaves`, `snow`, `rain`, `sparks`, `bubbles`, `stars`, `bokeh`, `dust`, `branch` lightning/twigs/cracks, `cloud` one-call anime cumulus with lit crown and shaded base) |
 | `draw_text` | Global Unicode typography — renders any language &amp; script (Latin, CJK, Arabic/RTL, Indic, Thai, Cyrillic, Greek, Emoji) with `sans`, `round`, `bold`, `serif`, `mono`, `pixel`, custom `fontFamily`, alignment, wrapping, rotation, and sticker `outlineColor` |
 | `fill` | Paint bucket with tolerance, `referenceLayer` / `sampleAll` lineart coloring, and `expand` anti-alias gap fill |
 | `erase` | Erase a path (`smooth`/`curve`/pressure), a shape, or a whole layer in one call; the selected brush and color stay |
