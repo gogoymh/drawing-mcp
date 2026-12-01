@@ -2,7 +2,7 @@
 import { deflateSync, inflateSync } from 'node:zlib';
 import { buildShapeGeometry, renderLayerEffect, blurAlpha } from './curves.js';
 import { paintTextOnCanvas, layoutText } from './text.js';
-import { parseHslString, adjustPixels } from './color.js';
+import { parseHslString, adjustPixels, resolveDitherMode, bayerThreshold } from './color.js';
 
 export const MAX_SIDE = 4096;
 const UNDO_LIMIT = 30;
@@ -432,11 +432,11 @@ export class Canvas {
     return at;
   }
 
-  /** Apply Procreate-style color/filter adjustments (HSL, contrast, blur, noise, invert, grayscale, posterize) to a layer. */
+  /** Apply Procreate-style color/filter adjustments (HSL, contrast, blur, noise, invert, grayscale, posterize, palette remap/quantize) to a layer. */
   adjustLayer(ref, opts = {}) {
     const i = this.layerIndex(ref), l = this.layers[i];
     this.snapshot(false);
-    const next = adjustPixels(layerPixels(l), this.width, this.height, opts, this.selection, !!l.alphaLock);
+    const next = adjustPixels(layerPixels(l), this.width, this.height, { parseColor: (col) => parseColor(col), ...opts }, this.selection, !!l.alphaLock);
     this.layers[i] = { ...l, data: next, ops: [] };
     return i;
   }
@@ -571,9 +571,15 @@ export class Canvas {
       return { ...l, data: fresh };
     });
 
+    const resizeFilter = resize ? (resize.interpolation || resize.filter || 'bilinear') : 'bilinear';
+    if (resize && !['bilinear', 'nearest'].includes(resizeFilter)) {
+      throw new Error('resize filter/interpolation must be "bilinear" or "nearest"');
+    }
+    const nearestScale = mode === 'resize_scale' && resizeFilter === 'nearest';
+
     oldLayers.forEach((l, li) => {
       const src = layerPixels(l);
-      if (l.ops?.length) {
+      if (l.ops?.length && !nearestScale) {
         let nextOps;
         if (mode === 'flip') {
           nextOps = transformOps(l.ops, {
@@ -644,12 +650,21 @@ export class Canvas {
             dst[d] = src[s]; dst[d + 1] = src[s + 1]; dst[d + 2] = src[s + 2]; dst[d + 3] = src[s + 3];
           }
         }
+      } else if (nearestScale) {
+        for (let y = 0; y < newH; y++) {
+          const sy = Math.min(oldH - 1, Math.floor(((y + 0.5) * oldH) / newH));
+          for (let x = 0; x < newW; x++) {
+            const sx = Math.min(oldW - 1, Math.floor(((x + 0.5) * oldW) / newW));
+            const s = (sy * oldW + sx) * 4, d = (y * newW + x) * 4;
+            dst[d] = src[s]; dst[d + 1] = src[s + 1]; dst[d + 2] = src[s + 2]; dst[d + 3] = src[s + 3];
+          }
+        }
       } else {
         // Bilinear scale
         const prevAct = this.active;
         this.active = li;
         if (!l.paper) dst.fill(0);
-        this.blitImage(src, oldW, oldH, { x: 0, y: 0, width: newW, height: newH, opacity: 1, filter: resize.filter || 'bilinear' });
+        this.blitImage(src, oldW, oldH, { x: 0, y: 0, width: newW, height: newH, opacity: 1, filter: resizeFilter });
         this.active = prevAct;
       }
       this.layers[li] = { ...this.layers[li], data: dst, ops: [] };
@@ -1186,11 +1201,13 @@ export class Canvas {
     this.applyMask(mask, x0, y0, w, h, color, erase);
   }
 
-  /** Paint a linear or radial multi-stop gradient across the canvas or clipped to `shape` geometry. */
-  drawGradient({ type = 'linear', gradientType, x0 = 0, y0 = 0, x1 = 0, y1 = this.height, cx = this.width / 2, cy = this.height / 2, r, r0 = 0, stops, opacity = 1, shape, shapeArgs } = {}) {
+  /** Paint a linear or radial multi-stop gradient across the canvas or clipped to `shape` geometry (with optional Bayer `dither` and `steps`). */
+  drawGradient({ type = 'linear', gradientType, x0 = 0, y0 = 0, x1 = 0, y1 = this.height, cx = this.width / 2, cy = this.height / 2, r, r0 = 0, stops, opacity = 1, dither = 'none', steps, shape, shapeArgs } = {}) {
     const gType = gradientType || type;
     if (!Array.isArray(stops) || stops.length < 2) throw new Error('drawGradient needs at least 2 color stops');
     const sorted = stops.map((s) => ({ offset: clamp01(s.offset), color: Array.isArray(s.color) ? s.color : parseColor(s.color) })).sort((a, b) => a.offset - b.offset);
+    const ditherMode = resolveDitherMode(dither);
+    const bandCount = steps != null && +steps >= 2 ? Math.max(2, Math.min(256, Math.round(+steps))) : 0;
     const W = this.width, H = this.height;
     let bx0 = 0, by0 = 0, bx1 = W, by1 = H, shapeMask = null;
     if (shape) {
@@ -1209,6 +1226,23 @@ export class Canvas {
       const a = sorted[si], b = sorted[si + 1];
       const u = b.offset <= a.offset ? (t >= b.offset ? 1 : 0) : Math.max(0, Math.min(1, (t - a.offset) / (b.offset - a.offset)));
       for (let k = 0; k < 4; k++) lut[i * 4 + k] = a.color[k] + (b.color[k] - a.color[k]) * u;
+    }
+    // If `steps` is set, precompute the exact `bandCount` RGBA band palette so both stepped and dithered-stepped modes use crisp palette colors.
+    let bandPalette = null;
+    if (bandCount >= 2) {
+      bandPalette = Array.from({ length: bandCount }, (_, bi) => {
+        const t = bi / (bandCount - 1);
+        let k = 0;
+        while (k + 1 < sorted.length - 1 && sorted[k + 1].offset < t) k++;
+        const a = sorted[k], b = sorted[k + 1];
+        const u = b.offset <= a.offset ? (t >= b.offset ? 1 : 0) : Math.max(0, Math.min(1, (t - a.offset) / (b.offset - a.offset)));
+        return [
+          clamp255(a.color[0] + (b.color[0] - a.color[0]) * u),
+          clamp255(a.color[1] + (b.color[1] - a.color[1]) * u),
+          clamp255(a.color[2] + (b.color[2] - a.color[2]) * u),
+          clamp255(a.color[3] + (b.color[3] - a.color[3]) * u),
+        ];
+      });
     }
     const ox0 = +x0, oy0 = +y0, dx = +x1 - ox0, dy = +y1 - oy0, len2 = dx * dx + dy * dy, invLen2 = len2 > 0 ? 1 / len2 : 0;
     const isRadial = gType === 'radial', rcx = +cx, rcy = +cy;
@@ -1230,10 +1264,29 @@ export class Canvas {
         } else {
           t = invLen2 > 0 ? ((px - ox0) * dx + linY) * invLen2 : 0;
         }
-        let idx = Math.round(t * lutMax);
-        if (idx < 0) idx = 0; else if (idx > lutMax) idx = lutMax;
-        const li = idx << 2;
-        col[0] = lut[li]; col[1] = lut[li + 1]; col[2] = lut[li + 2]; col[3] = lut[li + 3];
+        const tc = t < 0 ? 0 : t > 1 ? 1 : t;
+        if (bandPalette) {
+          let bi;
+          if (ditherMode !== 'none') {
+            const scaled = tc * (bandCount - 1);
+            const lo = Math.min(bandCount - 2, Math.floor(scaled));
+            bi = scaled - lo > bayerThreshold(x, y, ditherMode) ? lo + 1 : lo;
+          } else {
+            bi = Math.min(bandCount - 1, Math.floor(tc * bandCount));
+          }
+          const pick = bandPalette[bi];
+          col[0] = pick[0]; col[1] = pick[1]; col[2] = pick[2]; col[3] = pick[3];
+        } else if (ditherMode !== 'none') {
+          let k = 0;
+          while (k + 1 < sorted.length - 1 && sorted[k + 1].offset < tc) k++;
+          const a = sorted[k], b = sorted[k + 1];
+          const u = b.offset <= a.offset ? (tc >= b.offset ? 1 : 0) : Math.max(0, Math.min(1, (tc - a.offset) / (b.offset - a.offset)));
+          const pick = u > bayerThreshold(x, y, ditherMode) ? b.color : a.color;
+          col[0] = pick[0]; col[1] = pick[1]; col[2] = pick[2]; col[3] = pick[3];
+        } else {
+          const li = Math.round(tc * lutMax) << 2;
+          col[0] = lut[li]; col[1] = lut[li + 1]; col[2] = lut[li + 2]; col[3] = lut[li + 3];
+        }
         this.blend((dstRow + x) * 4, col, cov, false);
       }
     }
@@ -1282,8 +1335,8 @@ export class Canvas {
         if (px < 0 || px >= W) continue;
         const sx = ((dx + 0.5) * srcW) / dw - 0.5;
         if (filter === 'nearest' || (dw === srcW && dh === srcH)) {
-          const ix = Math.max(0, Math.min(srcW - 1, Math.round(sx)));
-          const iy = Math.max(0, Math.min(srcH - 1, Math.round(sy)));
+          const ix = Math.max(0, Math.min(srcW - 1, Math.floor(((dx + 0.5) * srcW) / dw)));
+          const iy = Math.max(0, Math.min(srcH - 1, Math.floor(((dy + 0.5) * srcH) / dh)));
           const si = (iy * srcW + ix) * 4;
           col[0] = srcRGBA[si]; col[1] = srcRGBA[si + 1]; col[2] = srcRGBA[si + 2]; col[3] = srcRGBA[si + 3];
         } else {
@@ -1829,9 +1882,112 @@ function transformOps(ops, { dx, dy, scaleX, scaleY, rotate, ax, ay }) {
         ...(op.outlineWidth > 0 && { outlineWidth: +(op.outlineWidth * sizeScale).toFixed(2) }) };
     }
     if (op.type === 'effect') {
-      return { ...op, size: +(op.size * sizeScale).toFixed(2), blur: +((op.blur || 0) * sizeScale).toFixed(2),
+      return { ...op, size: op.crisp ? Math.max(1, Math.round(op.size * sizeScale)) : +(op.size * sizeScale).toFixed(2),
+        blur: +((op.blur || 0) * sizeScale).toFixed(2),
         dx: +((op.dx || 0) * scaleX).toFixed(2), dy: +((op.dy || 0) * scaleY).toFixed(2) };
     }
     return op;
   });
+}
+
+/**
+ * Pack RGBA animation frames into a nearest-neighbor scaled grid sprite sheet and Aseprite-compatible JSON atlas.
+ */
+export function buildSpriteSheet({
+  width, height, frames, durationsMs, fps = 24, columns, padding = 0, scale = 1,
+  background = null, imageName = 'spritesheet.png', name = 'animation', loop = true,
+  pivot = null, frameTags = null,
+}) {
+  if (!Array.isArray(frames) || !frames.length) throw new Error('buildSpriteSheet needs at least one frame');
+  const k = Math.max(1, Math.min(16, Math.round(+scale || 1)));
+  const pad = Math.max(0, Math.min(64, Math.round(+padding || 0)));
+  const cellW = width * k, cellH = height * k;
+  const n = frames.length;
+  const cols = columns != null
+    ? Math.max(1, Math.min(n, Math.round(+columns)))
+    : Math.min(n, Math.max(1, Math.ceil(Math.sqrt((n * cellH) / cellW))));
+  const rows = Math.ceil(n / cols);
+  const sheetW = cols * cellW + Math.max(0, cols - 1) * pad;
+  const sheetH = rows * cellH + Math.max(0, rows - 1) * pad;
+  if (sheetW > 8192 || sheetH > 8192) {
+    throw new Error(`Sprite sheet would be ${sheetW}x${sheetH}; keep dimensions at 8192x8192 or less (lower scale or adjust columns)`);
+  }
+  const sheet = new Uint8ClampedArray(sheetW * sheetH * 4);
+  const bg = background && background[3] > 0 ? background : null;
+  if (bg) {
+    for (let i = 0; i < sheet.length; i += 4) sheet.set(bg, i);
+  }
+  const defaultDur = Math.max(1, Math.round(1000 / Math.max(1, fps)));
+  const jsonFrames = [];
+  for (let i = 0; i < n; i++) {
+    const raw = typeof frames[i] === 'function' ? frames[i]() : frames[i];
+    const col = i % cols, row = Math.floor(i / cols);
+    const ox = col * (cellW + pad), oy = row * (cellH + pad);
+    for (let fy = 0; fy < cellH; fy++) {
+      const sy = (fy / k) | 0;
+      const dstRow = ((oy + fy) * sheetW + ox) * 4;
+      for (let fx = 0; fx < cellW; fx++) {
+        const sx = (fx / k) | 0;
+        const si = (sy * width + sx) * 4;
+        const di = dstRow + fx * 4;
+        if (!bg) {
+          sheet[di] = raw[si]; sheet[di + 1] = raw[si + 1]; sheet[di + 2] = raw[si + 2]; sheet[di + 3] = raw[si + 3];
+        } else {
+          const sa = raw[si + 3] / 255;
+          if (sa <= 0) continue;
+          if (sa >= 1) {
+            sheet[di] = raw[si]; sheet[di + 1] = raw[si + 1]; sheet[di + 2] = raw[si + 2]; sheet[di + 3] = 255;
+          } else {
+            const da = sheet[di + 3] / 255, oa = sa + da * (1 - sa);
+            sheet[di] = Math.round((raw[si] * sa + sheet[di] * da * (1 - sa)) / oa);
+            sheet[di + 1] = Math.round((raw[si + 1] * sa + sheet[di + 1] * da * (1 - sa)) / oa);
+            sheet[di + 2] = Math.round((raw[si + 2] * sa + sheet[di + 2] * da * (1 - sa)) / oa);
+            sheet[di + 3] = Math.round(oa * 255);
+          }
+        }
+      }
+    }
+    const dur = durationsMs?.[i] != null ? Math.max(1, Math.round(+durationsMs[i])) : defaultDur;
+    jsonFrames.push({
+      filename: `${name} ${i}`,
+      frame: { x: ox, y: oy, w: cellW, h: cellH },
+      rotated: false,
+      trimmed: false,
+      spriteSourceSize: { x: 0, y: 0, w: cellW, h: cellH },
+      sourceSize: { w: cellW, h: cellH },
+      duration: dur,
+    });
+  }
+  const resolvedPivot = Array.isArray(pivot) && pivot.length >= 2
+    ? [Math.round(+pivot[0] * k), Math.round(+pivot[1] * k)]
+    : [Math.round(cellW / 2), Math.round(cellH / 2)];
+  const tags = Array.isArray(frameTags) && frameTags.length
+    ? frameTags.map((t) => ({
+      name: String(t.name || 'anim'),
+      from: Math.max(0, Math.min(n - 1, Math.round(+t.from || 0))),
+      to: Math.max(0, Math.min(n - 1, Math.round(t.to != null ? +t.to : n - 1))),
+      direction: t.direction || 'forward',
+    }))
+    : [{ name, from: 0, to: n - 1, direction: 'forward' }];
+  const json = {
+    frames: jsonFrames,
+    meta: {
+      app: 'drawing-mcp',
+      version: '1.0',
+      image: imageName,
+      format: 'RGBA8888',
+      size: { w: sheetW, h: sheetH },
+      scale: String(k),
+      fps,
+      loop: !!loop,
+      columns: cols,
+      rows,
+      frameSize: { w: cellW, h: cellH },
+      sourceFrameSize: { w: width, h: height },
+      padding: pad,
+      pivot: resolvedPivot,
+      frameTags: tags,
+    },
+  };
+  return { width: sheetW, height: sheetH, columns: cols, rows, cellWidth: cellW, cellHeight: cellH, scale: k, data: sheet, json };
 }
