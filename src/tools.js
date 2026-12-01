@@ -8,7 +8,6 @@ import { smoothPolyline, bezierPolyline, symmetryTransforms } from './curves.js'
 import { LIGHT_KINDS, TEXTURE_KINDS, SCATTER_KINDS, Rng, paintLightOnCanvas, paintTextureOnCanvas, paintScatterOnCanvas } from './procedural.js';
 import { POSE_PRESETS, PROPORTIONS, buildPoseGuide, overlayPoseGuide, paintPoseGuideOnCanvas } from './pose.js';
 import { decodePNG, encodeAPNG, encodePNG } from './png.js';
-import { traceRegion, traceLines } from './trace.js';
 import { encodeGIF } from './gif.js';
 import { Recorder, resize } from './recorder.js';
 import { exportAnimationSVG, exportCanvasSVG } from './svg.js';
@@ -851,28 +850,8 @@ export const TOOLS = [
         guides: { type: 'boolean', default: false, description: 'Overlay active symmetry guide lines and selection boundary (non-destructive)' },
         onionSkin: { type: ['boolean', 'integer'], description: 'In animation mode, ghost 1-3 previous (rose) and next (cyan) frames underneath' },
         sheet: { type: 'boolean', default: false, description: 'In animation mode, view all frames side by side on a numbered contact sheet' },
-        compare: { type: 'string', description: 'Reference PNG path: show your picture and the reference (stretched to the canvas, same crop) side by side to spot where shapes drift' },
+        compare: { type: 'string', description: 'Reference PNG path: show your picture and the reference (stretched to the canvas, same crop) side by side to spot where shapes drift. With grid, both halves get the same rulers so you can read reference positions directly' },
       },
-    },
-  },
-  {
-    name: 'trace_reference',
-    description: 'Lightbox for studies: measure a reference PNG instead of guessing coordinates. mode "region" flood-selects the similar-colour area at (x, y) and returns its outline as polygon points plus its average colour (feed them to draw_gradient shape="polygon"); mode "lines" returns the dark ink lines inside area as polylines plus their colour and width (feed them to stroke). Coordinates are canvas pixels; the reference is stretched to the canvas size. It never paints.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        path: { type: 'string', description: 'Reference PNG file' },
-        mode: { type: 'string', enum: ['region', 'lines'], default: 'region' },
-        x: { type: 'number', description: 'region: a point inside the shape' },
-        y: { type: 'number', description: 'region: a point inside the shape' },
-        tolerance: { type: 'number', minimum: 1, maximum: 255, default: 40, description: 'region: colour distance still counted as the same shape' },
-        close: { type: 'number', minimum: 0, maximum: 20, default: 3, description: 'region: bridge ink lines and gaps up to about 2x this many px; holes inside (eyes, highlights) are always filled, so you get one clean silhouette' },
-        area: { type: 'object', description: 'lines: box { x, y, width, height } to read lines from', properties: { x: { type: 'number' }, y: { type: 'number' }, width: { type: 'number', minimum: 1 }, height: { type: 'number', minimum: 1 } } },
-        threshold: { type: 'number', minimum: 1, maximum: 255, default: 80, description: 'lines: pixels darker than this count as ink' },
-        simplify: { type: 'number', minimum: 0, maximum: 20, description: 'Point spacing tolerance in px (default 2 for regions, 1.5 for lines)' },
-        maxLines: { type: 'integer', minimum: 1, maximum: 400, default: 60, description: 'lines: keep the longest N' },
-      },
-      required: ['path'],
     },
   },
   {
@@ -1360,7 +1339,6 @@ export class DrawingBoard {
       case 'undo': return text(this.requireCanvas().undo() ? 'Undid the last action.' : 'Nothing to undo.');
       case 'redo': return text(this.requireCanvas().redo() ? 'Redid the last undone action.' : 'Nothing to redo.');
       case 'view_canvas': return this.viewCanvasTool(a);
-      case 'trace_reference': return this.traceReferenceTool(a);
       case 'save_canvas': {
         const c = this.requireCanvas();
         if (!a.path) throw new Error('path is required');
@@ -2341,21 +2319,6 @@ export class DrawingBoard {
     return this.refCache.img;
   }
 
-  traceReferenceTool(a = {}) {
-    if (!a.path) throw new Error('path is required');
-    const img = this.reference(a.path);
-    if ((a.mode ?? 'region') === 'lines') {
-      const area = a.area || { x: 0, y: 0, width: img.width, height: img.height };
-      const res = traceLines(img, area, { threshold: a.threshold ?? 80, simplify: a.simplify ?? 1.5, maxLines: a.maxLines ?? 60 });
-      const pts = res.lines.reduce((n, l) => n + l.length, 0);
-      return text(`Traced ${res.lines.length} line(s), ${pts} points, ink ${res.ink}, average width ${res.width}px. Paint them with stroke strokes=lines, size≈width.\n${JSON.stringify({ ink: res.ink, width: res.width, lines: res.lines })}`);
-    }
-    if (a.x == null || a.y == null) throw new Error('region mode needs x and y inside the shape');
-    const res = traceRegion(img, +a.x, +a.y, { tolerance: a.tolerance ?? 40, simplify: a.simplify ?? 2, close: a.close ?? 3 });
-    if (!res) throw new Error(`Point (${a.x}, ${a.y}) is outside the reference`);
-    return text(`Region at (${a.x}, ${a.y}): ${res.points.length} outline points, colour ${res.color}, ${res.area} px, bbox ${res.bbox.join(',')}${res.holes ? `, ${res.holes} px of holes and gaps filled` : ''}. Paint it with draw_gradient shape="polygon" points=points.\n${JSON.stringify({ color: res.color, points: res.points })}`);
-  }
-
   viewCanvasTool(a = {}) {
     // A look at the whole current picture counts as a check; crops, single layers and other frames do not.
     if (!a.crop && a.layer == null && a.frame == null) this.unseen = 0;
@@ -2430,33 +2393,36 @@ export class DrawingBoard {
     const outW = viewW * scale, outH = viewH * scale;
     let scaled = scale === 1 ? base : upscaleNearest(base, viewW, viewH, scale);
 
-    if (a.grid) {
-      scaled = scaled.slice();
-      const maxDim = Math.max(viewW, viewH);
-      const step = typeof a.grid === 'number' && a.grid >= 2 ? Math.round(a.grid)
-        : maxDim <= 64 ? 8 : maxDim <= 160 ? 16 : maxDim <= 320 ? 32 : maxDim <= 640 ? 64 : 100;
+    // Coordinate rulers in canvas pixels; compare puts the same ones on the reference so positions read off directly.
+    const maxDim = Math.max(viewW, viewH);
+    const step = typeof a.grid === 'number' && a.grid >= 2 ? Math.round(a.grid)
+      : maxDim <= 64 ? 8 : maxDim <= 160 ? 16 : maxDim <= 320 ? 32 : maxDim <= 640 ? 64 : 100;
+    const withGrid = (src) => {
+      const buf = src.slice();
       const blendLine = (px, py, major) => {
         if (px < 0 || py < 0 || px >= outW || py >= outH) return;
         const i = (py * outW + px) * 4, k = major ? 0.45 : 0.22;
-        const lum = scaled[i + 3] < 128 ? 200 : (scaled[i] * 0.3 + scaled[i + 1] * 0.59 + scaled[i + 2] * 0.11);
+        const lum = buf[i + 3] < 128 ? 200 : (buf[i] * 0.3 + buf[i + 1] * 0.59 + buf[i + 2] * 0.11);
         const g = lum > 140 ? 20 : 235;
-        scaled[i] = scaled[i] * (1 - k) + g * k;
-        scaled[i + 1] = scaled[i + 1] * (1 - k) + (major ? 140 : g) * k;
-        scaled[i + 2] = scaled[i + 2] * (1 - k) + (major ? 255 : g) * k;
-        scaled[i + 3] = Math.max(scaled[i + 3], Math.round(255 * k));
+        buf[i] = buf[i] * (1 - k) + g * k;
+        buf[i + 1] = buf[i + 1] * (1 - k) + (major ? 140 : g) * k;
+        buf[i + 2] = buf[i + 2] * (1 - k) + (major ? 255 : g) * k;
+        buf[i + 3] = Math.max(buf[i + 3], Math.round(255 * k));
       };
       const firstX = Math.ceil(ox / step) * step, firstY = Math.ceil(oy / step) * step;
       for (let gx = firstX; gx < ox + viewW; gx += step) {
         const sx = (gx - ox) * scale, major = gx % (step * 2) === 0;
         for (let py = 0; py < outH; py++) blendLine(sx, py, major);
-        if (sx + 24 < outW) stampTinyText(scaled, outW, outH, String(gx), sx + 2, 2, 1);
+        if (sx + 24 < outW) stampTinyText(buf, outW, outH, String(gx), sx + 2, 2, 1);
       }
       for (let gy = firstY; gy < oy + viewH; gy += step) {
         const sy = (gy - oy) * scale, major = gy % (step * 2) === 0;
         for (let px = 0; px < outW; px++) blendLine(px, sy, major);
-        if (gy > oy && sy + 10 < outH) stampTinyText(scaled, outW, outH, String(gy), 2, sy + 2, 1);
+        if (gy > oy && sy + 10 < outH) stampTinyText(buf, outW, outH, String(gy), 2, sy + 2, 1);
       }
-    }
+      return buf;
+    };
+    if (a.grid) scaled = withGrid(scaled);
 
     if (a.guides) {
       scaled = scaled.slice();
@@ -2471,7 +2437,8 @@ export class DrawingBoard {
         rb = new Uint8ClampedArray(viewW * viewH * 4);
         for (let y = 0; y < viewH; y++) rb.set(ref.subarray(((oy + y) * c.width + ox) * 4, ((oy + y) * c.width + ox + viewW) * 4), y * viewW * 4);
       }
-      const rs = scale === 1 ? rb : upscaleNearest(rb, viewW, viewH, scale);
+      let rs = scale === 1 ? rb : upscaleNearest(rb, viewW, viewH, scale);
+      if (a.grid) rs = withGrid(rs);
       const gap = 6;
       pngW = outW * 2 + gap;
       pngPx = new Uint8ClampedArray(pngW * outH * 4).fill(255);
