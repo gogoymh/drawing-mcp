@@ -612,6 +612,15 @@ export function paintScatterOnCanvas(canvas, opts = {}) {
     const rMin = Array.isArray(opts.size) ? +opts.size[0] : ah * 0.1;
     const rMax = Array.isArray(opts.size) ? +opts.size[1] : (opts.size != null ? +opts.size : ah * 0.3);
     const baseY = ay + ah;
+    // The base is flat overall but gently lumpy, so a cloud laid over another never shows a ruler-straight seam.
+    const waves = [0, 1, 2].map((i) => ({ f: (Math.PI * 2 * (1.5 + i * 1.7 + rng.next())) / aw, ph: rng.range(0, Math.PI * 2), a: 1 / (i + 1) }));
+    const lump = Math.min(ah * 0.07, 14);
+    const baseAt = (x) => {
+      let v = 0;
+      for (const w of waves) v += Math.sin(x * w.f + w.ph) * w.a;
+      const edge = Math.min(1, Math.min(x - ax, ax + aw - x) / Math.max(1, aw * 0.12)); // ends curl up a bit more
+      return baseY - lump * (0.5 + 0.28 * v) - (1 - Math.max(0, edge)) * lump * 0.8;
+    };
     const puffs = [];
     // Crown: puffs strung along a dome so the silhouette stays one connected mass.
     for (let i = 0; i < n; i++) {
@@ -659,7 +668,7 @@ export function paintScatterOnCanvas(canvas, opts = {}) {
         const px = x + 0.5;
         let sdf = Infinity;
         for (const p of puffs) { const d = Math.hypot(px - p.x, py - p.y) - p.r; if (d < sdf) sdf = d; }
-        const cov = clamp01(0.5 - sdf) * clamp01(baseY - py + 0.5);
+        const cov = clamp01(0.5 - sdf) * clamp01(baseAt(px) - py + 0.5);
         if (cov <= 0) continue;
         const depthBelow = (py - top[x - x0]) / ah, height = (py - ay) / ah;
         let light = 1 - smoothstep(0.12, 0.85, depthBelow) * 0.65 - smoothstep(0.55, 1, height) * 0.35;

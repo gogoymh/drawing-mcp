@@ -393,7 +393,7 @@ export const TOOLS = [
   },
   {
     name: 'draw_scatter',
-    description: 'Scatter deterministic seeded organic elements, atmospheric particles, or branching natural paths in one call: "petals" (cherry blossoms/petals), "leaves", "snow", "rain" (angled streaks), "sparks" (glowing embers), "bubbles" (glossy specular bubbles), "stars" (night starfield + twinkles), "bokeh" (out-of-focus light discs), "dust" (fireflies/floating motes), or "branch" (organic recursive lightning bolts, tree twigs, roots, or cracks with forks), or "cloud" (one anime-style cumulus filling area: puffy lit top, flat blue-shaded base; colors=[lit, shade], count = puffs, size = puff radius range, change seed for a new shape). Honors selection and alphaLock.',
+    description: 'Scatter deterministic seeded organic elements, atmospheric particles, or branching natural paths in one call: "petals" (cherry blossoms/petals), "leaves", "snow", "rain" (angled streaks), "sparks" (glowing embers), "bubbles" (glossy specular bubbles), "stars" (night starfield + twinkles), "bokeh" (out-of-focus light discs), "dust" (fireflies/floating motes), or "branch" (organic recursive lightning bolts, tree twigs, roots, or cracks with forks), or "cloud" (one anime-style cumulus filling area: puffy lit top, gently lumpy blue-shaded base; colors=[lit, shade], count = puffs, size = puff radius range, change seed for a new shape). Honors selection and alphaLock.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -866,6 +866,7 @@ export const TOOLS = [
         x: { type: 'number', description: 'region: a point inside the shape' },
         y: { type: 'number', description: 'region: a point inside the shape' },
         tolerance: { type: 'number', minimum: 1, maximum: 255, default: 40, description: 'region: colour distance still counted as the same shape' },
+        close: { type: 'number', minimum: 0, maximum: 20, default: 3, description: 'region: bridge ink lines and gaps up to about 2x this many px; holes inside (eyes, highlights) are always filled, so you get one clean silhouette' },
         area: { type: 'object', description: 'lines: box { x, y, width, height } to read lines from', properties: { x: { type: 'number' }, y: { type: 'number' }, width: { type: 'number', minimum: 1 }, height: { type: 'number', minimum: 1 } } },
         threshold: { type: 'number', minimum: 1, maximum: 255, default: 80, description: 'lines: pixels darker than this count as ink' },
         simplify: { type: 'number', minimum: 0, maximum: 20, description: 'Point spacing tolerance in px (default 2 for regions, 1.5 for lines)' },
@@ -2350,9 +2351,9 @@ export class DrawingBoard {
       return text(`Traced ${res.lines.length} line(s), ${pts} points, ink ${res.ink}, average width ${res.width}px. Paint them with stroke strokes=lines, size≈width.\n${JSON.stringify({ ink: res.ink, width: res.width, lines: res.lines })}`);
     }
     if (a.x == null || a.y == null) throw new Error('region mode needs x and y inside the shape');
-    const res = traceRegion(img, +a.x, +a.y, { tolerance: a.tolerance ?? 40, simplify: a.simplify ?? 2 });
+    const res = traceRegion(img, +a.x, +a.y, { tolerance: a.tolerance ?? 40, simplify: a.simplify ?? 2, close: a.close ?? 3 });
     if (!res) throw new Error(`Point (${a.x}, ${a.y}) is outside the reference`);
-    return text(`Region at (${a.x}, ${a.y}): ${res.points.length} outline points, colour ${res.color}, ${res.area} px, bbox ${res.bbox.join(',')}. Paint it with draw_gradient shape="polygon" points=points.\n${JSON.stringify({ color: res.color, points: res.points })}`);
+    return text(`Region at (${a.x}, ${a.y}): ${res.points.length} outline points, colour ${res.color}, ${res.area} px, bbox ${res.bbox.join(',')}${res.holes ? `, ${res.holes} px of holes and gaps filled` : ''}. Paint it with draw_gradient shape="polygon" points=points.\n${JSON.stringify({ color: res.color, points: res.points })}`);
   }
 
   viewCanvasTool(a = {}) {

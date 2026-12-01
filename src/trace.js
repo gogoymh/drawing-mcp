@@ -23,11 +23,49 @@ export function simplifyPath(pts, eps) {
 
 const hex = (r, g, b) => `#${[r, g, b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
 
+/** Morphological closing (square kernel) of a w*h mask in place: bridges gaps narrower than 2r. */
+function closeMask(m, w, h, r) {
+  if (r <= 0) return;
+  const tmp = new Uint8Array(w * h);
+  const pass = (src, dst, horizontal, want) => {
+    // want=1: dilate (any set in window), want=0: erode (all set in window)
+    const n = horizontal ? w : h, lines = horizontal ? h : w;
+    for (let l = 0; l < lines; l++) {
+      const idx = (i) => (horizontal ? l * w + i : i * w + l);
+      let run = 0; // count of `want` pixels inside the sliding window
+      for (let i = 0; i < Math.min(r, n); i++) if (src[idx(i)] === want) run++;
+      for (let i = 0; i < n; i++) {
+        if (i + r < n && src[idx(i + r)] === want) run++;
+        if (i - r - 1 >= 0 && src[idx(i - r - 1)] === want) run--;
+        dst[idx(i)] = run > 0 ? want : 1 - want;
+      }
+    }
+  };
+  pass(m, tmp, true, 1); pass(tmp, m, false, 1);
+  pass(m, tmp, true, 0); pass(tmp, m, false, 0);
+}
+
+/** Fill enclosed holes of a w*h mask in place (anything not reachable from the border becomes inside). */
+function fillHoles(m, w, h) {
+  const out = new Uint8Array(w * h), queue = new Int32Array(w * h);
+  let tail = 0;
+  const seed = (i) => { if (!m[i] && !out[i]) { out[i] = 1; queue[tail++] = i; } };
+  for (let x = 0; x < w; x++) { seed(x); seed((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { seed(y * w); seed(y * w + w - 1); }
+  for (let head = 0; head < tail; head++) {
+    const p = queue[head], x = p % w;
+    if (x > 0) seed(p - 1); if (x < w - 1) seed(p + 1); if (p >= w) seed(p - w); if (p + w < w * h) seed(p + w);
+  }
+  for (let i = 0; i < m.length; i++) if (!out[i]) m[i] = 1;
+}
+
 /**
  * Flood-fill the region of similar colour around (sx, sy) and return its outer contour.
- * @returns {{ points: number[][], color: string, area: number, bbox: number[] } | null}
+ * The mask is closed (gaps under `close` px bridged) and its holes filled first, so eyes, ink lines and
+ * highlights inside a shape do not pull the outline inward: the result is one clean silhouette.
+ * @returns {{ points: number[][], color: string, area: number, bbox: number[], holes: number } | null}
  */
-export function traceRegion(img, sx, sy, { tolerance = 40, simplify = 2 } = {}) {
+export function traceRegion(img, sx, sy, { tolerance = 40, simplify = 2, close = 3 } = {}) {
   const { width: W, height: H, data } = img;
   sx = Math.round(sx); sy = Math.round(sy);
   if (sx < 0 || sy < 0 || sx >= W || sy >= H) return null;
@@ -47,24 +85,40 @@ export function traceRegion(img, sx, sy, { tolerance = 40, simplify = 2 } = {}) 
       if (dr * dr + dg * dg + db * db <= tol2) { mask[n] = 1; queue[tail++] = n; }
     }
   }
+  // Clean silhouette in a padded local box: close small gaps, then fill holes.
+  const c = Math.max(0, Math.round(close)), pad = c + 1;
+  const ox = minX - pad, oy = minY - pad, w = maxX - minX + 1 + 2 * pad, h = maxY - minY + 1 + 2 * pad;
+  const m = new Uint8Array(w * h);
+  for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) m[(y - oy) * w + x - ox] = mask[y * W + x];
+  closeMask(m, w, h, c);
+  let before = 0, after = 0;
+  for (let i = 0; i < m.length; i++) before += m[i];
+  fillHoles(m, w, h);
+  for (let i = 0; i < m.length; i++) after += m[i];
+  // Clip back to the image so the outline never leaves the reference.
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const gx = x + ox, gy = y + oy;
+    if (gx < 0 || gy < 0 || gx >= W || gy >= H) m[y * w + x] = 0;
+  }
   // Moore-neighbour trace of the outer boundary, starting at the top-left pixel of the region.
   let start = -1;
-  for (let y = minY; y <= maxY && start < 0; y++) for (let x = minX; x <= maxX; x++) if (mask[y * W + x]) { start = y * W + x; break; }
+  for (let i = 0; i < m.length && start < 0; i++) if (m[i]) start = i;
   const DX = [1, 1, 0, -1, -1, -1, 0, 1], DY = [0, 1, 1, 1, 0, -1, -1, -1];
-  const inside = (x, y) => x >= 0 && y >= 0 && x < W && y < H && mask[y * W + x] === 1;
+  const inside = (x, y) => x >= 0 && y >= 0 && x < w && y < h && m[y * w + x] === 1;
   const pts = [];
-  let cx = start % W, cy = (start - cx) / W, dir = 7;
-  const limit = area * 4 + 8;
+  const s0x = start % w, s0y = (start - s0x) / w;
+  let cx = s0x, cy = s0y, dir = 7;
+  const limit = after * 4 + 8;
   for (let step = 0; step < limit; step++) {
-    pts.push([cx, cy]);
+    pts.push([cx + ox, cy + oy]);
     let found = false;
     for (let i = 0; i < 8; i++) {
       const d = (dir + 6 + i) % 8, nx = cx + DX[d], ny = cy + DY[d];
       if (inside(nx, ny)) { cx = nx; cy = ny; dir = d; found = true; break; }
     }
-    if (!found || (cx === start % W && cy === (start - start % W) / W && pts.length > 2)) break;
+    if (!found || (cx === s0x && cy === s0y && pts.length > 2)) break;
   }
-  return { points: simplifyPath(pts, simplify), color: hex(r / area, g / area, b / area), area, bbox: [minX, minY, maxX, maxY] };
+  return { points: simplifyPath(pts, simplify), color: hex(r / area, g / area, b / area), area, bbox: [minX, minY, maxX, maxY], holes: after - before };
 }
 
 /** Zhang-Suen thinning of a binary mask (in place). */

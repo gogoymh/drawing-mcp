@@ -43,3 +43,29 @@ test('trace_reference measures a region outline, its colour, and ink lines; comp
     assert.match(v.content.at(-1).text, /right: reference/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('trace_reference region fills holes and bridges ink gaps into one clean silhouette', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'trace-holes-'));
+  try {
+    // Skin-coloured 60x50 face with two dark "eyes" (holes) and a 2px ink line that nearly splits it.
+    const W = 100, H = 80, px = new Uint8ClampedArray(W * H * 4).fill(255);
+    const put = (x, y, c) => { const o = (y * W + x) * 4; px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2]; };
+    for (let y = 15; y < 65; y++) for (let x = 20; x < 80; x++) put(x, y, [230, 205, 170]);
+    for (let y = 30; y < 40; y++) for (let x = 32; x < 42; x++) put(x, y, [60, 30, 20]);
+    for (let y = 30; y < 40; y++) for (let x = 58; x < 68; x++) put(x, y, [60, 30, 20]);
+    for (let y = 15; y < 62; y++) for (let x = 49; x < 51; x++) put(x, y, [40, 30, 30]); // ink stroke from the top edge
+    const path = join(dir, 'face.png');
+    writeFileSync(path, encodePNG(W, H, px));
+    const b = new DrawingBoard({ autoView: 0 });
+    await b.call('new_canvas', { width: W, height: H });
+    const r = await b.call('trace_reference', { path, x: 30, y: 55, tolerance: 30 });
+    const region = JSON.parse(r.content[0].text.split('\n')[1]);
+    const xs = region.points.map((p) => p[0]), ys = region.points.map((p) => p[1]);
+    assert.deepEqual([Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)], [20, 79, 15, 64], 'outline is the whole face');
+    assert.ok(region.points.length <= 10, `holes and the ink notch do not pull the outline inward: ${JSON.stringify(region.points)}`);
+    assert.match(r.content[0].text, /holes and gaps filled/);
+    const raw = await b.call('trace_reference', { path, x: 30, y: 55, tolerance: 30, close: 0 });
+    const notch = JSON.parse(raw.content[0].text.split('\n')[1]).points;
+    assert.ok(notch.length > region.points.length, 'close=0 keeps the ink notch');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
