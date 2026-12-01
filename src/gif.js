@@ -1,17 +1,28 @@
 // Minimal, dependency-free animated GIF89a encoder for RGBA frames.
-// One global palette (median cut over all frames), frames stored as changed-region deltas.
+// One global palette (median cut over all frames, refined towards the colors actually painted), frames stored as changed-region deltas.
 
 const WHITE = [255, 255, 255];
 
+/** Composite an RGBA pixel over the background: [r, g, b] as whole numbers. */
+function flat(d, i, bg) {
+  const a = d[i + 3] / 255, ia = 1 - a;
+  return [(d[i] * a + bg[0] * ia) | 0, (d[i + 1] * a + bg[1] * ia) | 0, (d[i + 2] * a + bg[2] * ia) | 0];
+}
+
 /** Composite an RGBA pixel over the background and reduce it to a 15-bit key (5 bits per channel). */
 function key15(d, i, bg) {
-  const a = d[i + 3] / 255, ia = 1 - a;
-  const r = (d[i] * a + bg[0] * ia) | 0, g = (d[i + 1] * a + bg[1] * ia) | 0, b = (d[i + 2] * a + bg[2] * ia) | 0;
+  const [r, g, b] = flat(d, i, bg);
   return ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
 }
 
-/** Median-cut a 15-bit color histogram into at most `max` RGB colors. */
-function medianCut(hist, max) {
+const dist = (r, g, b, c) => 2 * (c[0] - r) ** 2 + 4 * (c[1] - g) ** 2 + 3 * (c[2] - b) ** 2;
+
+/**
+ * Median-cut a 15-bit color histogram into at most `max` RGB colors, then move each color to the mean of the pixels
+ * that land on it (a few k-means rounds). sums holds the true r, g, b totals per histogram cell, so a palette entry is
+ * the average of real pixel colors, not of 5-bit cell numbers: smooth gradients band far less.
+ */
+function medianCut(hist, sums, max) {
   const colors = [];
   for (let k = 0; k < hist.length; k++) if (hist[k]) colors.push(k);
   const ch = (k, c) => (k >> (10 - 5 * c)) & 31;
@@ -38,13 +49,25 @@ function medianCut(hist, max) {
     for (; cut < box.length - 1; cut++) { acc += hist[box[cut - 1]]; if (acc >= half) break; }
     boxes.splice(best, 1, box.slice(0, cut), box.slice(cut));
   }
-  return boxes.map((box) => {
+  const mean = (cells) => {
     let n = 0, r = 0, g = 0, b = 0;
-    for (const k of box) { const w = hist[k]; n += w; r += ch(k, 0) * w; g += ch(k, 1) * w; b += ch(k, 2) * w; }
-    const to8 = (v) => Math.round(((v / n) * 255) / 31);
-    return [to8(r), to8(g), to8(b)];
-  });
+    for (const k of cells) { n += hist[k]; r += sums[k * 3]; g += sums[k * 3 + 1]; b += sums[k * 3 + 2]; }
+    return n ? [Math.round(r / n), Math.round(g / n), Math.round(b / n)] : null;
+  };
+  let palette = boxes.map(mean);
+  for (let round = 0; round < KMEANS_ROUNDS; round++) {
+    const groups = palette.map(() => []);
+    for (const k of colors) {
+      const n = hist[k], r = sums[k * 3] / n, g = sums[k * 3 + 1] / n, b = sums[k * 3 + 2] / n;
+      let best = 0, bd = Infinity;
+      for (let i = 0; i < palette.length; i++) { const dd = dist(r, g, b, palette[i]); if (dd < bd) { bd = dd; best = i; } }
+      groups[best].push(k);
+    }
+    palette = palette.map((c, i) => mean(groups[i]) ?? c);
+  }
+  return palette;
 }
+const KMEANS_ROUNDS = 4;
 
 /** LZW-compress palette indices into GIF image data sub-blocks. */
 function lzw(indices, minCode = 8) {
@@ -94,26 +117,28 @@ export function encodeGIF(width, height, frames, { delay = 100, loop = 0, backgr
   const n = width * height;
 
   // Pass 1: shared palette from a sampled histogram of every frame.
-  const hist = new Uint32Array(32768);
+  const hist = new Uint32Array(32768), sums = new Float64Array(32768 * 3);
+  const count = (d, p, weight) => {
+    const [r, g, b] = flat(d, p * 4, background), k = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+    hist[k] += weight; sums[k * 3] += r * weight; sums[k * 3 + 1] += g * weight; sums[k * 3 + 2] += b * weight;
+  };
   const step = Math.max(1, Math.floor((n * frames.length) / 400000));
   for (const f of frames) {
     const d = get(f);
-    for (let p = 0; p < n; p += step) hist[key15(d, p * 4, background)]++;
+    for (let p = 0; p < n; p += step) count(d, p, 1);
   }
   const last = get(frames[frames.length - 1]);
-  for (let p = 0; p < n; p++) hist[key15(last, p * 4, background)] += 4; // the finished picture matters most
-  const palette = medianCut(hist, 255);
+  for (let p = 0; p < n; p++) count(last, p, 4); // the finished picture matters most
+  const palette = medianCut(hist, sums, 255);
   const clear = palette.length; // reserved transparent index: pixels unchanged since the previous frame compress to runs of it
   palette.push([0, 0, 0]);
   const lookup = new Int16Array(32768).fill(-1);
-  const nearest = (k) => {
+  const nearest = (k) => { // a cell's pixels go to the palette color closest to their own average (the cell's middle when it was never counted)
     if (lookup[k] >= 0) return lookup[k];
-    const r = ((k >> 10) & 31) * 255 / 31, g = ((k >> 5) & 31) * 255 / 31, b = (k & 31) * 255 / 31;
+    const seen = hist[k], mid = (v) => (v << 3) + 3.5;
+    const r = seen ? sums[k * 3] / seen : mid((k >> 10) & 31), g = seen ? sums[k * 3 + 1] / seen : mid((k >> 5) & 31), b = seen ? sums[k * 3 + 2] / seen : mid(k & 31);
     let best = 0, bd = Infinity;
-    palette.forEach(([pr, pg, pb], i) => {
-      const dd = 2 * (pr - r) ** 2 + 4 * (pg - g) ** 2 + 3 * (pb - b) ** 2;
-      if (dd < bd) { bd = dd; best = i; }
-    });
+    for (let i = 0; i < clear; i++) { const dd = dist(r, g, b, palette[i]); if (dd < bd) { bd = dd; best = i; } }
     return (lookup[k] = best);
   };
 

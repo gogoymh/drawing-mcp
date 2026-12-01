@@ -67,3 +67,31 @@ test('hard: one bench/examples.js call rebuilds pictures, per-picture timelapses
     assert.doesNotMatch(md, /\d+\/10/);
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('hard: --hero writes the caption-free hero grid and a hero README block; --gif-only leaves just the timelapse', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'dm-hero-'));
+  try {
+    const run = join(tmp, 'run'), out = join(tmp, 'examples', 'hard'), plain = join(tmp, 'examples'), readme = join(tmp, 'README.md');
+    fakeRun(run);
+    writeFileSync(readme, '# x\n<!-- examples:start -->\nold\n<!-- examples:end -->\n<!-- hard:start -->\nold\n<!-- hard:end -->\ntail\n');
+    const examples = (args) => execFileSync(process.execPath, [join(ROOT, 'bench/examples.js'), run, '--readme', readme, '--cell', String(CELL), ...args], { stdio: 'ignore', timeout: 30000 });
+    examples(['--out', out, '--block', 'hard', '--clips', '--hero']);
+    const meta = JSON.parse(readFileSync(join(out, 'examples.json'), 'utf8'));
+    assert.deepEqual(meta.hero, { image: 'hero.gif', cell: CELL, images: meta.timelapse.images });
+    const hero = decodeGIF(readFileSync(join(out, 'hero.gif'))), side = 3 * CELL + 4 * 4;
+    assert.deepEqual([hero.width, hero.height], [side, side], 'three tiles and four 4px gutters each way, no caption strips');
+    assert.deepEqual([...hero.frames.at(-1).rgb.subarray(0, 3)], [25, 25, 25], 'dark gutter');
+    assert.equal(readdirSync(out).filter((f) => f.endsWith('.gif')).length, 11, '9 clips, the captioned grid and the hero');
+    let md = readFileSync(readme, 'utf8');
+    const hard = md.slice(md.indexOf('<!-- hard:start -->'), md.indexOf('<!-- hard:end -->'));
+    assert.match(hard, /<img src="examples\/hard\/hero\.gif" width="560" alt="Nine 96x96 illustrations painted stroke by stroke by an AI agent">/);
+    assert.match(hard, /Nine 96×96 pictures.*<a href="examples\/hard\/timelapse\.gif">see the prompts<\/a>/);
+    assert.ok(!hard.includes('| | |') && md.includes('<!-- examples:start -->\nold\n'), 'no table, and the other block is untouched');
+
+    examples(['--out', plain, '--gif-only']);
+    md = readFileSync(readme, 'utf8');
+    assert.ok(md.includes('<!-- examples:start -->\n<p align="center"><img src="examples/timelapse.gif" alt="Timelapse of 9 96x96 drawings, each painted stroke by stroke by an agent"></p>\n<!-- examples:end -->'),
+      'the examples block is the tiled timelapse alone');
+    assert.ok(md.includes('examples/hard/hero.gif'), 'the hero block stays');
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+});

@@ -81,33 +81,33 @@ Add the server to the agent's MCP config:
 
 ## Showcase
 
-Every artwork below was **painted directly by an agent through `drawing-mcp` tool calls** — no scripts, no image-gen models, no post-processing.
+Every artwork below was **painted directly by an agent through `drawing-mcp` tool calls** — no scripts, no image-gen models, no post-processing. Unless a model is named, the painter was Claude Fable 5.2 in Claude Code.
 
 ### 1. Scalable Vector SVG &amp; Global Unicode Typography
 
 > [!TIP]
 > **Prompts used**
-> - **Moonlit Botanical Moth (`save_svg`):** *"Paint a symmetrical glowing golden luna moth hovering above a blooming pink lotus flower under a crescent moon and stars, Art Nouveau botanical style — export as pure layered vector SVG."*
-> - **Draw in Every Language (`draw_text`):** *"Design a gallery-quality Global Art Studio poster with a painterly aurora backdrop and crisp multilingual typography across Latin diacritics, Korean, Japanese, Chinese, Arabic (RTL), Hindi, Thai, Cyrillic, Greek & Emoji."*
+> - **Native vector SVG (`save_svg`):** *"Paint a symmetrical glowing golden luna moth hovering above a blooming pink lotus flower under a crescent moon and stars, Art Nouveau botanical style — export as pure layered vector SVG."*
+> - **Global typography (`draw_text`):** *"Design a gallery-quality Global Art Studio poster with a painterly aurora backdrop and crisp multilingual typography across Latin diacritics, Korean, Japanese, Chinese, Arabic (RTL), Hindi, Thai, Cyrillic, Greek & Emoji."*
 
 <!-- showcase:start -->
 | Native Vector SVG (`save_svg`) | Global Unicode Typography (`draw_text`) |
 |:---:|:---:|
-| <a href="examples/showcase/vector-studio.svg"><img src="examples/showcase/vector-studio.png" width="340" alt="Symmetrical golden luna moth over a blooming lotus exported as pure vector SVG"></a><br>**Moonlit Botanical Moth** · 16 layers · 138 vector paths · 24 gradients · 0 raster<br><a href="examples/showcase/vector-studio.svg">vector-studio.svg</a> · <a href="examples/showcase/vector-studio.png">png</a> | <a href="examples/showcase/global-typography.svg"><img src="examples/showcase/global-typography.png" width="440" alt="Global multilingual art studio poster with Latin, CJK, Arabic RTL, Hindi, Thai, Cyrillic, Greek and Emoji"></a><br>**Draw in Every Language** · Latin, CJK, Arabic RTL, Hindi, Thai, Cyrillic, Greek &amp; Emoji<br><a href="examples/showcase/global-typography.svg">global-typography.svg</a> · <a href="examples/showcase/global-typography.png">png</a> |
+| <a href="examples/showcase/vector-studio.svg"><img src="examples/showcase/vector-studio.png" width="340" alt="Symmetrical golden luna moth over a blooming lotus under a crescent moon, exported as pure vector SVG"></a><br>768×768 · 17 layers · 245 vector paths · 36 gradients · 0 raster<br><a href="examples/showcase/vector-studio.svg">vector-studio.svg</a> · <a href="examples/showcase/vector-studio.png">png</a> | <a href="examples/showcase/global-typography.svg"><img src="examples/showcase/global-typography.png" width="440" alt="Aurora poster with Latin, CJK, Arabic RTL, Hindi, Thai, Cyrillic, Greek and Emoji text"></a><br>960×540 · 8 layers · live <code>&lt;text&gt;</code> in Latin, CJK, Arabic RTL, Hindi, Thai, Cyrillic, Greek &amp; Emoji · 0 raster<br><a href="examples/showcase/global-typography.svg">global-typography.svg</a> · <a href="examples/showcase/global-typography.png">png</a> |
 <!-- showcase:end -->
 
 ### 2. Animated Stickers (`360×360` Transparent WebP &amp; APNG)
 
 > [!TIP]
 > **Prompts used**
-> - **Yay!:** *"Paint a fluffy, expressive hand-drawn watercolor & ink Red Fox cub cheering joyfully — organic variable-pressure brush strokes, no geometric circles, seamless 24-frame loop at 12 fps with a crisp white sticker halo."*
-> - **Love!:** *"Paint a fluffy, expressive hand-drawn watercolor & ink Red Fox cub hugging a hand-painted glowing heart — organic brush strokes, seamless 24-frame loop with a crisp white sticker halo."*
-> - **Sleepy Zzz:** *"Paint a fluffy hand-drawn watercolor & ink Red Fox cub curled up asleep on a cozy leaf cushion with a breathing sleep bubble and floating Zzz — seamless 24-frame loop with a white sticker halo."*
+> - **`01-cheer`:** *"Paint a fluffy, expressive hand-drawn watercolor & ink Red Fox cub cheering joyfully — organic variable-pressure brush strokes, seamless 24-frame loop at 12 fps with a crisp white sticker halo."*
+> - **`02-heart`:** *"Paint a fluffy, expressive hand-drawn watercolor & ink Red Fox cub hugging a hand-painted glowing heart — organic brush strokes, seamless 24-frame loop with a crisp white sticker halo."*
+> - **`03-sleepy`:** *"Paint a fluffy hand-drawn watercolor & ink Red Fox cub curled up asleep on a cozy leaf cushion with a breathing sleep bubble and floating Zzz — seamless 24-frame loop with a white sticker halo."*
 
 <!-- emoticon:start -->
 | | | |
 |:---:|:---:|:---:|
-| <img src="examples/emoticon/01-cheer.webp" width="200" alt="Hand-drawn watercolor and ink Red Fox cub cheering joyfully"><br>**Yay!** · <a href="examples/emoticon/01-cheer.webp">webp</a> · <a href="examples/emoticon/01-cheer.png">apng</a> | <img src="examples/emoticon/02-heart.webp" width="200" alt="Hand-drawn watercolor and ink Red Fox cub hugging a pulsing heart"><br>**Love!** · <a href="examples/emoticon/02-heart.webp">webp</a> · <a href="examples/emoticon/02-heart.png">apng</a> | <img src="examples/emoticon/03-sleepy.webp" width="200" alt="Hand-drawn watercolor and ink Red Fox cub sleeping cozily with a sleep bubble"><br>**Sleepy Zzz** · <a href="examples/emoticon/03-sleepy.webp">webp</a> · <a href="examples/emoticon/03-sleepy.png">apng</a> |
+| <img src="examples/emoticon/01-cheer.webp" width="200" alt="Hand-drawn watercolor and ink Red Fox cub cheering with both arms up among stars and confetti"><br><a href="examples/emoticon/01-cheer.webp">webp</a> · <a href="examples/emoticon/01-cheer.png">apng</a> | <img src="examples/emoticon/02-heart.webp" width="200" alt="Hand-drawn watercolor and ink Red Fox cub hugging a pulsing heart"><br><a href="examples/emoticon/02-heart.webp">webp</a> · <a href="examples/emoticon/02-heart.png">apng</a> | <img src="examples/emoticon/03-sleepy.webp" width="200" alt="Hand-drawn watercolor and ink Red Fox cub asleep on a leaf with a sleep bubble and floating Zzz"><br><a href="examples/emoticon/03-sleepy.webp">webp</a> · <a href="examples/emoticon/03-sleepy.png">apng</a> |
 
 <p align="center">360×360 · transparent RGBA · WebP (≤ 650 KB) &amp; APNG · 24 frames · 12 fps · 2 s · ready for Telegram, LINE, Discord, WhatsApp &amp; KakaoTalk</p>
 <!-- emoticon:end -->
@@ -116,31 +116,31 @@ Every artwork below was **painted directly by an agent through `drawing-mcp` too
 
 > [!TIP]
 > **Prompt used**
-> *"Paint a 100% hand-painted 2K vertical looping animation: glowing paper sky lanterns and fireflies drifting upward over a moonlit mountain lake with a hand-painted wooden boat gently rocking on shimmering water — Miyazaki / Procreate painterly night illustration style, 120 frames at 24 fps, seamless 5-second loop."*
+> *"Paint a 2K vertical looping animation: glowing paper sky lanterns and fireflies drifting upward over a moonlit mountain lake with a hand-painted wooden boat gently rocking on shimmering water — painterly night illustration, 120 frames at 24 fps, seamless 5-second loop."*
 
 <!-- reel:start -->
-<p align="center"><a href="examples/reel/reel.mp4"><img src="examples/reel/preview.gif" width="270" alt="Floating paper sky lanterns and fireflies drifting over a moonlit mountain lake with a wooden boat"></a></p>
+<p align="center"><a href="examples/reel/reel.mp4"><img src="examples/reel/preview.gif" width="270" alt="Paper sky lanterns and fireflies rising over a moonlit mountain lake with a rocking wooden boat"></a></p>
 <p align="center"><a href="examples/reel/reel.mp4"><b>Watch full 2K MP4 (reel.mp4)</b></a> · 1440×2560 (9:16) · H.264 · 24 fps · 120 frames · 5 s · ready for YouTube Shorts, Instagram Reels &amp; TikTok</p>
 <!-- reel:end -->
 
-### 4. Anime Illustration Timelapse (`800×1000` · `save_timelapse`)
+### 4. Anime Illustration Timelapse (one prompt, two models)
 
 > [!TIP]
-> **Same prompt, two models.** Both agents got only *"Try drawing something in Japanese anime style."* and painted through `drawing-mcp`.
+> **Same prompt, two models.** Both agents got only *"Try drawing something in Japanese anime style."* and painted through `drawing-mcp`; every step was recorded with `DRAWING_MCP_RECORD`.
 
 <!-- anime:start -->
 <table align="center">
 <tr>
 <th align="center">Gemini 4 Neon · Antigravity</th>
-<th align="center">Claude Opus 5.5 · Claude Code</th>
+<th align="center">Claude Fable 5.2 · Claude Code</th>
 </tr>
 <tr>
-<td align="center"><a href="examples/showcase/anime-sakura-sunset.png"><img src="examples/showcase/anime-sakura-sunset-timelapse.gif" width="360" alt="Timelapse of a Japanese anime golden-hour portrait with sakura blossoms painted stroke by stroke"></a></td>
-<td align="center"><a href="examples/showcase/anime-festival-night-opus.png"><img src="examples/showcase/anime-festival-night-opus-timelapse.gif" width="360" alt="Timelapse of a Japanese anime girl in a yukata at a summer night festival with fireworks and paper lanterns, painted stroke by stroke"></a></td>
+<td align="center"><a href="examples/showcase/anime-gemini-4-neon.png"><img src="examples/showcase/anime-gemini-4-neon-timelapse.gif" width="300" alt="Timelapse of an anime girl in a sailor uniform with wind-blown hair at sunset, painted stroke by stroke"></a></td>
+<td align="center"><a href="examples/showcase/anime-claude-fable-5-2.png"><img src="examples/showcase/anime-claude-fable-5-2-timelapse.gif" width="480" alt="Timelapse of an anime girl in a sailor uniform before a summer cumulus cloud and the sea, painted stroke by stroke"></a></td>
 </tr>
 <tr>
-<td align="center"><sub>25 layers · 307 steps · <a href="examples/showcase/anime-sakura-sunset-timelapse.gif">gif</a> · <a href="examples/showcase/anime-sakura-sunset.png">png</a></sub></td>
-<td align="center"><sub>15 layers · 200 steps · <a href="examples/showcase/anime-festival-night-opus-timelapse.gif">gif</a> · <a href="examples/showcase/anime-festival-night-opus.png">png</a></sub></td>
+<td align="center"><sub>768×1024 · 351 steps · 15 tool calls · <a href="examples/showcase/anime-gemini-4-neon-timelapse.gif">gif</a> · <a href="examples/showcase/anime-gemini-4-neon.png">png</a></sub></td>
+<td align="center"><sub>1280×720 · 212 steps · 29 tool calls · <a href="examples/showcase/anime-claude-fable-5-2-timelapse.gif">gif</a> · <a href="examples/showcase/anime-claude-fable-5-2.png">png</a></sub></td>
 </tr>
 </table>
 <!-- anime:end -->
@@ -151,7 +151,7 @@ Every artwork below was **painted directly by an agent through `drawing-mcp` too
 <p align="center"><img src="examples/timelapse.gif" alt="Timelapse of 9 256x256 drawings, each painted stroke by stroke by an agent"></p>
 <!-- examples:end -->
 
-<p align="center"><sub>Rebuild galleries with <code>node bench/run.js --agent claude --judge claude</code> then <code>node bench/examples.js bench/results/&lt;run&gt;</code>.</sub></p>
+<p align="center"><sub>Rebuild this gallery with <code>node bench/run.js --agent claude --judge claude</code> then <code>node bench/examples.js bench/results/&lt;run&gt; --gif-only</code>; the hero grid takes <code>--queries bench/queries-hard.json --size 1024</code> and <code>--out examples/hard --block hard --cell 384 --clips --hero</code>.</sub></p>
 
 ---
 

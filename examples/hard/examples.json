@@ -1,8 +1,23 @@
 {
   "size": 1024,
-  "startedAt": "2026-11-30T09:47:44.800Z",
+  "startedAt": "2026-12-01T10:47:26.109Z",
   "timelapse": {
     "image": "timelapse.gif",
+    "cell": 384,
+    "images": [
+      "01-a-fox-curled-up-asleep-in-fresh-snow-und.png",
+      "02-a-rainy-neon-lit-city-street-at-night-wi.png",
+      "03-a-glass-of-water-a-lemon-and-a-copper-ke.png",
+      "04-an-old-fisherman-with-a-white-beard-and.png",
+      "05-a-hummingbird-hovering-in-front-of-a-red.png",
+      "06-a-steam-train-crossing-a-stone-arch-brid.png",
+      "07-a-koi-pond-seen-from-above-with-lily-pad.png",
+      "08-a-hot-air-balloon-festival-over-green-hi.png",
+      "09-a-cozy-library-with-tall-bookshelves-a-r.png"
+    ]
+  },
+  "hero": {
+    "image": "hero.gif",
     "cell": 384,
     "images": [
       "01-a-fox-curled-up-asleep-in-fresh-snow-und.png",
@@ -22,108 +37,117 @@
       "image": "01-a-fox-curled-up-asleep-in-fresh-snow-und.png",
       "timelapse": "01-a-fox-curled-up-asleep-in-fresh-snow-und.gif",
       "agent": "claude",
-      "score": 8,
-      "reason": "A clearly recognizable sleeping, curled-up fox lies in snow beside a snow-dusted pine under a purple-to-pink dusk sky, though the fox's muzzle and tail are a bit crude.",
-      "seconds": 161.5,
-      "toolCalls": 21,
-      "steps": 134,
-      "colors": 1296
+      "model": "claude-fable-5-2",
+      "score": 9,
+      "reason": "A clearly recognizable orange fox curled asleep in snow beneath a snow-laden pine with a purple-to-orange dusk sky and stars; polished and cohesive, only slightly stylized/flat.",
+      "seconds": 768.3,
+      "toolCalls": 36,
+      "steps": 286,
+      "colors": 2291
     },
     {
       "query": "a rainy neon-lit city street at night with reflections on wet asphalt",
       "image": "02-a-rainy-neon-lit-city-street-at-night-wi.png",
       "timelapse": "02-a-rainy-neon-lit-city-street-at-night-wi.gif",
       "agent": "claude",
-      "score": 7,
-      "reason": "A clear night street in one-point perspective with rain streaks, glowing neon signs and colorful reflections on wet asphalt, though the signs are abstract shapes and the buildings are plain blocks.",
-      "seconds": 72.4,
-      "toolCalls": 11,
-      "steps": 130,
-      "colors": 1647
+      "model": "claude-fable-5-2",
+      "score": 9,
+      "reason": "Convincing rainy night street with glowing neon signs, lit storefronts, a taxi, an umbrella figure, rain streaks and vivid colored reflections with ripples on wet asphalt; slightly stylized/flat but clearly and attractively the query.",
+      "seconds": 947.6,
+      "toolCalls": 26,
+      "steps": 632,
+      "colors": 6985
     },
     {
       "query": "a glass of water, a lemon and a copper kettle on a kitchen table in morning light",
       "image": "03-a-glass-of-water-a-lemon-and-a-copper-ke.png",
       "timelapse": "03-a-glass-of-water-a-lemon-and-a-copper-ke.gif",
       "agent": "claude",
-      "score": 8,
-      "reason": "The glass of water, lemon and copper kettle are all clearly recognizable on a wooden table, with warm light coming through a window, but the lemon's pointed tip is odd and the kettle has some noisy speckled shading.",
-      "seconds": 98.5,
-      "toolCalls": 17,
-      "steps": 66,
-      "colors": 1041
+      "model": "claude-fable-5-2",
+      "score": 9,
+      "reason": "Glass of water, lemon and steaming copper kettle are all clearly recognizable on a wooden table with a warm window-light cast on the tiled wall, though the rendering is slightly stylized and the composition simple.",
+      "seconds": 657.8,
+      "toolCalls": 23,
+      "steps": 221,
+      "colors": 1248
     },
     {
       "query": "an old fisherman with a white beard and a yellow raincoat, portrait",
       "image": "04-an-old-fisherman-with-a-white-beard-and.png",
       "timelapse": "04-an-old-fisherman-with-a-white-beard-and.gif",
       "agent": "claude",
+      "model": "claude-fable-5-2",
       "score": 9,
-      "reason": "A clear, polished portrait of an old fisherman with a full white beard, yellow sou'wester hat and raincoat against a rainy sea, though the face is a bit stiff and flat.",
-      "seconds": 338.5,
-      "toolCalls": 12,
-      "steps": 108,
-      "colors": 1196
+      "reason": "A clearly recognizable old fisherman with a full white beard, yellow sou'wester and raincoat in a centered portrait against a stormy sea with rain; polished and fitting, though slightly stylized and stiff.",
+      "seconds": 418.9,
+      "toolCalls": 24,
+      "steps": 335,
+      "colors": 1529
     },
     {
       "query": "a hummingbird hovering in front of a red hibiscus flower",
       "image": "05-a-hummingbird-hovering-in-front-of-a-red.png",
       "timelapse": "05-a-hummingbird-hovering-in-front-of-a-red.gif",
       "agent": "claude",
-      "score": 8,
-      "reason": "A clearly recognizable green hummingbird with a red throat hovers with its beak at a big, nicely shaded red hibiscus, though the 'hovering' wings are a bit stiff and the flower's stamen looks slightly odd.",
-      "seconds": 160.3,
-      "toolCalls": 14,
-      "steps": 93,
-      "colors": 1228
+      "model": "claude-fable-5-2",
+      "score": 9,
+      "reason": "A clearly recognizable green hummingbird with a magenta throat hovers beak-first at a well-rendered red hibiscus with stamen, leaves and soft bokeh background; polished, though the wings look slightly stiff and stylized.",
+      "seconds": 716.6,
+      "toolCalls": 21,
+      "steps": 392,
+      "colors": 2629
     },
     {
       "query": "a steam train crossing a stone arch bridge over a mountain gorge",
       "image": "06-a-steam-train-crossing-a-stone-arch-brid.png",
       "timelapse": "06-a-steam-train-crossing-a-stone-arch-brid.gif",
       "agent": "claude",
-      "score": 8,
-      "reason": "Clear steam locomotive with smoke and carriages crossing a three-arch stone bridge over a gorge with mountains behind, nicely composed, though the gorge walls and noisy textures look a bit crude.",
-      "seconds": 116.6,
-      "toolCalls": 18,
-      "steps": 166,
-      "colors": 1266
+      "model": "claude-fable-5-2",
+      "score": 9,
+      "reason": "A clearly recognizable green steam locomotive with red carriages and billowing steam crosses a well-rendered multi-arch stone viaduct over a river gorge with snowy peaks and pines, in a polished, cohesive composition with only slightly stylized flatness.",
+      "seconds": 821.1,
+      "toolCalls": 41,
+      "steps": 624,
+      "colors": 2005
     },
     {
       "query": "a koi pond seen from above with lily pads and three koi",
       "image": "07-a-koi-pond-seen-from-above-with-lily-pad.png",
       "timelapse": "07-a-koi-pond-seen-from-above-with-lily-pad.gif",
       "agent": "claude",
+      "model": "claude-fable-5-2",
       "score": 9,
-      "reason": "A clean top-down koi pond with three clear koi (kohaku, ogon and showa), several lily pads with lotus flowers and fitting teal water, with slight blur and fin oddities on the koi.",
-      "seconds": 162.4,
-      "toolCalls": 13,
-      "steps": 129,
-      "colors": 2018
+      "reason": "Clear top-down pond with exactly three well-drawn, distinctly patterned koi, many notched lily pads, lotus blooms and rippling teal water in a balanced composition; slightly stylized/flat but polished.",
+      "seconds": 630.9,
+      "toolCalls": 30,
+      "steps": 525,
+      "colors": 2268
     },
     {
       "query": "a hot air balloon festival over green hills at sunrise",
       "image": "08-a-hot-air-balloon-festival-over-green-hi.png",
       "timelapse": "08-a-hot-air-balloon-festival-over-green-hi.gif",
       "agent": "claude",
+      "model": "claude-fable-5-2",
       "score": 9,
-      "reason": "Many colorful, recognizable hot air balloons drift over layered green hills under a warm sunrise sky, with one balloon launching from the ground; the composition is cohesive and attractive, though the hills and sun are fairly simple.",
-      "seconds": 214.3,
-      "toolCalls": 9,
-      "steps": 82,
-      "colors": 2145
+      "reason": "Many colorful, clearly recognizable hot air balloons of varied sizes float over rolling green hills with a glowing sunrise, festival tents and crowds, in a polished, well-composed scene.",
+      "seconds": 810.9,
+      "toolCalls": 31,
+      "steps": 548,
+      "colors": 4890
     },
     {
       "query": "a cozy library with tall bookshelves, a reading chair and a fireplace",
       "image": "09-a-cozy-library-with-tall-bookshelves-a-r.png",
       "timelapse": "09-a-cozy-library-with-tall-bookshelves-a-r.gif",
       "agent": "claude",
+      "model": "claude-fable-5-2",
       "score": 9,
-      "reason": "The tall bookshelves, tufted green reading chair and stone fireplace are all easy to recognize, the warm lighting feels cozy and the layout is balanced, though the gold cushion on the chair looks odd.",
-      "seconds": 223.9,
-      "toolCalls": 18,
-      "steps": 278,
-      "colors": 1491
+      "reason": "Tall book-filled shelves with a ladder, a tufted red wingback chair and a glowing stone fireplace are all clear and polished, with warm cozy lighting, a rug, cat and lamp; only minor flatness and slightly odd chair perspective hold it back.",
+      "seconds": 1242,
+      "toolCalls": 23,
+      "steps": 1218,
+      "colors": 2690
     }
   ]
 }
