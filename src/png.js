@@ -56,20 +56,27 @@ export function encodePNG(width, height, rgba, level = 6) {
   ]);
 }
 
-/** Encode a looping APNG, with one full RGBA frame per 1/fps seconds (loops = 0 means forever). */
-export function encodeAPNG(width, height, frames, fps, loops = 0) {
+/** Encode a looping APNG, with one full RGBA frame per 1/fps seconds or optional per-frame durationsMs (loops = 0 means forever). */
+export function encodeAPNG(width, height, frames, fps, loops = 0, durationsMs = null) {
   const control = Buffer.alloc(8);
   control.writeUInt32BE(frames.length, 0);
   control.writeUInt32BE(loops, 4);
   const parts = [SIGNATURE, imageHeader(width, height), chunk('acTL', control)];
   let seq = 0;
-  for (const getPixels of frames) {
+  for (let fi = 0; fi < frames.length; fi++) {
+    const getPixels = frames[fi];
     const frame = Buffer.alloc(26);
     frame.writeUInt32BE(seq++, 0);
     frame.writeUInt32BE(width, 4);
     frame.writeUInt32BE(height, 8);
-    frame.writeUInt16BE(1, 20);
-    frame.writeUInt16BE(fps, 22);
+    const customMs = durationsMs?.[fi];
+    if (customMs != null && Number.isFinite(+customMs) && +customMs > 0) {
+      frame.writeUInt16BE(Math.min(65535, Math.max(1, Math.round(+customMs))), 20);
+      frame.writeUInt16BE(1000, 22);
+    } else {
+      frame.writeUInt16BE(1, 20);
+      frame.writeUInt16BE(fps, 22);
+    }
     // Full frames replace the previous pixels, including transparent areas.
     parts.push(chunk('fcTL', frame));
     const pixels = compressedPixels(width, height, getPixels(), 6);

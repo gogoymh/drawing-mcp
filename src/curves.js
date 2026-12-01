@@ -401,7 +401,7 @@ export function blurAlpha(mask, W, H, radius) {
  * Render an 'outline' (sticker border), 'shadow' (drop shadow) or 'glow' (outer halo) RGBA buffer from `srcRGBA`.
  * Returns the effect pixels alone (caller can place them on a lower layer or composite `srcRGBA` over them).
  */
-export function renderLayerEffect(srcRGBA, W, H, { effect = 'outline', size = 6, blur = 0, dx = 0, dy = 0, color = [255, 255, 255, 255], opacity = 1 } = {}) {
+export function renderLayerEffect(srcRGBA, W, H, { effect = 'outline', size = 6, blur = 0, dx = 0, dy = 0, color = [255, 255, 255, 255], opacity = 1, crisp = false, connectivity = 4 } = {}) {
   const N = W * H, out = new Uint8ClampedArray(N * 4);
   const kOp = Math.max(0, Math.min(1, +opacity)) * (color[3] / 255);
   if (kOp <= 0) return out;
@@ -423,6 +423,43 @@ export function renderLayerEffect(srcRGBA, W, H, { effect = 'outline', size = 6,
   }
 
   const rad = Math.max(0, +size || 0);
+  if (crisp) {
+    let cur = new Uint8Array(N);
+    let any = false;
+    for (let i = 0; i < N; i++) {
+      if (work[i * 4 + 3] > 0) { cur[i] = 1; any = true; }
+    }
+    if (!any) return out;
+    const steps = Math.max(0, Math.round(rad));
+    const eightWay = +connectivity === 8;
+    for (let s = 0; s < steps; s++) {
+      const next = cur.slice();
+      for (let y = 0; y < H; y++) {
+        const row = y * W;
+        for (let x = 0; x < W; x++) {
+          const p = row + x;
+          if (cur[p]) continue;
+          let hit = (x > 0 && cur[p - 1]) || (x < W - 1 && cur[p + 1]) ||
+            (y > 0 && cur[p - W]) || (y < H - 1 && cur[p + W]);
+          if (!hit && eightWay) {
+            hit = (x > 0 && y > 0 && cur[p - W - 1]) || (x < W - 1 && y > 0 && cur[p - W + 1]) ||
+              (x > 0 && y < H - 1 && cur[p + W - 1]) || (x < W - 1 && y < H - 1 && cur[p + W + 1]);
+          }
+          if (hit) next[p] = 1;
+        }
+      }
+      cur = next;
+    }
+    const solidA = Math.round(Math.max(0, Math.min(1, kOp)) * 255);
+    if (solidA <= 0) return out;
+    for (let i = 0; i < N; i++) {
+      if (!cur[i]) continue;
+      const o = i * 4;
+      out[o] = color[0]; out[o + 1] = color[1]; out[o + 2] = color[2]; out[o + 3] = solidA;
+    }
+    return out;
+  }
+
   let alpha = new Float32Array(N);
   if (rad > 0) {
     const dist = alphaDistanceField(work, W, H);

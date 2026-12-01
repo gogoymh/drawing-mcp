@@ -1,9 +1,9 @@
 // MCP tool definitions and handlers for the drawing board.
 import { existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import * as canvasMod from './canvas.js';
-import { Canvas, BRUSHES, BRUSH_GROUPS, BLEND_MODES, PALETTE, MAX_SIDE, parseColor, layerPixels, over } from './canvas.js';
-import { HARMONY_SCHEMES, colorHarmony, formatHsl, mixColors, rgbaToHex } from './color.js';
+import { Canvas, BRUSHES, BRUSH_GROUPS, BLEND_MODES, PALETTE, MAX_SIDE, parseColor, layerPixels, over, buildSpriteSheet } from './canvas.js';
+import { HARMONY_SCHEMES, COLOR_RAMPS, DITHER_MODES, colorHarmony, formatHsl, getPresetRamp, generateHueShiftedRamp, mixColors, resolveDitherMode, rgbaToHex } from './color.js';
 import { smoothPolyline, bezierPolyline, symmetryTransforms } from './curves.js';
 import { decodePNG, encodeAPNG, encodePNG } from './png.js';
 import { encodeGIF } from './gif.js';
@@ -78,7 +78,7 @@ export const TOOLS = [
   },
   {
     name: 'select_frame',
-    description: 'Switch the drawing tools and live preview to a numbered animation frame. With copyFrom, replace the target frame with a copy of that source frame and its layers. Optional clearLayers clears just the named layers on the frame so you only redraw what changed.',
+    description: 'Switch the drawing tools and live preview to a numbered animation frame. With copyFrom, replace the target frame with a copy of that source frame and its layers. Optional clearLayers clears just the named layers on the frame so you only redraw what changed. Optional durationMs sets a custom display hold time in ms (e.g. hit-stop freeze frames).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -86,6 +86,7 @@ export const TOOLS = [
         copyFrom: { ...frameIndex, description: 'Optional source frame to copy over the target' },
         clearLayers: { type: 'array', items: layerRef, description: 'Optional layers to clear on the selected frame' },
         activeLayer: { ...layerRef, description: 'Optional layer to make active' },
+        durationMs: { type: ['integer', 'null'], minimum: 10, maximum: 60000, description: 'Optional custom display duration for this frame in ms (null resets to 1000/fps)' },
       },
       required: ['frame'],
     },
@@ -100,6 +101,7 @@ export const TOOLS = [
         copyFrom: { ...frameIndex, description: 'Source frame whose layers are carried over (default: current frame)' },
         clearLayers: { type: 'array', items: layerRef, description: 'Layers to clear on the new frame so you can redraw just them' },
         activeLayer: { ...layerRef, description: 'Layer to make active (default: first cleared layer, else unchanged)' },
+        durationMs: { type: ['integer', 'null'], minimum: 10, maximum: 60000, description: 'Optional custom display duration for the target frame in ms' },
       },
     },
   },
@@ -110,6 +112,41 @@ export const TOOLS = [
       type: 'object',
       properties: { directory: { type: 'string', description: 'New or empty output directory' } },
       required: ['directory'],
+    },
+  },
+  {
+    name: 'save_spritesheet',
+    description: 'Save animation frames (or a single canvas) as a packed RGBA PNG sprite sheet plus an Aseprite-compatible JSON atlas (frame rects, sourceSize, per-frame duration, fps, columns, pivot, frameTags) for Godot, Unity, Phaser, GameMaker and PixiJS. Uses nearest-neighbor integer scaling so pixel art stays crisp.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Output sprite sheet PNG file path, e.g. slash-sheet.png' },
+        jsonPath: { type: 'string', description: 'Optional output JSON atlas file path (default: same path with .json extension)' },
+        columns: { type: 'integer', minimum: 1, maximum: MAX_FRAMES, description: 'Frames per row (default: balanced grid)' },
+        padding: { type: 'integer', minimum: 0, maximum: 64, default: 0, description: 'Transparent spacing in px between cells' },
+        scale: { type: 'integer', minimum: 1, maximum: 16, default: 1, description: 'Integer nearest-neighbor upscale factor (e.g. 2 or 4 for pixel art)' },
+        background: { ...colorSchema, description: 'Optional solid background color under frames (default: transparent)' },
+        name: { type: 'string', description: 'Base animation name in JSON metadata (default: file basename)' },
+        loop: { type: 'boolean', default: true, description: 'Whether the animation loops in metadata' },
+        pivot: { ...point2d, description: 'Optional [x, y] anchor/pivot in unscaled frame pixels' },
+        startFrame: { ...frameIndex, description: 'First animation frame to export (default: 1)' },
+        endFrame: { ...frameIndex, description: 'Last animation frame to export (default: last frame)' },
+        frameTags: {
+          type: 'array',
+          description: 'Optional Aseprite frameTags [{ name, from, to, direction }] (0-based exported indices)',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              from: { type: 'integer', minimum: 0 },
+              to: { type: 'integer', minimum: 0 },
+              direction: { type: 'string', enum: ['forward', 'reverse', 'pingpong'], default: 'forward' },
+            },
+            required: ['name', 'from', 'to'],
+          },
+        },
+      },
+      required: ['path'],
     },
   },
   {
@@ -210,17 +247,22 @@ export const TOOLS = [
   },
   {
     name: 'manage_palette',
-    description: 'Procreate color palette & harmony studio: save named custom swatches (usable anywhere a color is accepted), mix two colors like paint on a palette, or generate painter color harmonies ("shading" warm-light/cool-shadow ramp, "complementary", "analogous", "triadic", "split_complementary", "tetradic", "monochromatic").',
+    description: 'Procreate & pixel-art palette studio: save named custom swatches, mix two colors, generate painter color harmonies ("shading", "hue_shifted", "complementary", "analogous", "triadic", "split_complementary", "tetradic", "monochromatic"), or inspect/load curated dark-to-bright pixel art color ramps ("ramps" lists presets like fire, ice, water, electric, poison, holy, arcane, shadow, gold, metal, neon, cyber, gameboy; "ramp" loads a preset or generates a hue-shifted ramp from a base color).',
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['list', 'set', 'delete', 'clear', 'harmony', 'mix'], default: 'list' },
+        action: { type: 'string', enum: ['list', 'set', 'delete', 'clear', 'harmony', 'mix', 'ramp', 'ramps'], default: 'list' },
         name: { type: 'string', description: 'set/delete: swatch name (e.g. "skin_base", "line_ink")' },
         color: { ...colorSchema, description: 'set: color for name' },
         swatches: { type: 'object', additionalProperties: colorSchema, description: 'set: map of { swatchName: color } to save multiple swatches at once' },
-        base: { ...colorSchema, description: 'harmony: base color (default: current selected color)' },
+        base: { ...colorSchema, description: 'harmony/ramp: base color (default: current selected color)' },
         scheme: { type: 'string', enum: HARMONY_SCHEMES, default: 'shading', description: 'harmony: palette scheme' },
-        savePrefix: { type: 'string', description: 'harmony/mix: save generated colors as custom swatches (e.g. "leaf" -> leaf_shadow, leaf_base, leaf_light...)' },
+        ramp: { type: 'string', enum: Object.keys(COLOR_RAMPS), description: 'ramp: built-in pixel art ramp preset name (e.g. "fire", "ice", "arcane", "gold", "gameboy")' },
+        steps: { type: 'integer', minimum: 2, maximum: 16, description: 'ramp/harmony(hue_shifted): number of dark-to-bright color steps' },
+        shadowShift: { type: 'number', minimum: 0, maximum: 1, description: 'ramp/hue_shifted: cool hue-shift strength toward deep shadow (0..1, default 0.36)' },
+        highlightShift: { type: 'number', minimum: 0, maximum: 1, description: 'ramp/hue_shifted: warm hue-shift strength toward sunlit highlight (0..1, default 0.36)' },
+        save: { type: 'boolean', default: false, description: 'ramp: register ramp stops as custom swatches (<prefix>_1 .. <prefix>_N)' },
+        savePrefix: { type: 'string', description: 'harmony/mix/ramp: save generated colors as custom swatches (e.g. "fire" -> fire_1..fire_8 or leaf_shadow..)' },
         colorA: { ...colorSchema, description: 'mix: first paint color' },
         colorB: { ...colorSchema, description: 'mix: second paint color' },
         ratio: { type: 'number', minimum: 0, maximum: 1, default: 0.5, description: 'mix: 0 = colorA, 0.5 = 50/50 mix, 1 = colorB' },
@@ -282,6 +324,8 @@ export const TOOLS = [
         r: { type: 'number', description: 'radial: outer radius in px' },
         r0: { type: 'number', minimum: 0, description: 'radial: inner radius in px (default 0)' },
         opacity: { type: 'number', minimum: 0, maximum: 1, default: 1 },
+        dither: { type: ['string', 'boolean'], description: 'Ordered Bayer dithering for pixel art ("none", "bayer2", "bayer4", "bayer8", or true for "bayer4")' },
+        steps: { type: 'integer', minimum: 2, maximum: 256, description: 'Optional discrete color band count (combine with dither for retro pixel-art gradients)' },
         layer: layerRef,
         shape: { type: 'string', enum: SHAPES, description: 'Optional shape to clip the gradient inside' },
         ...shapeProps,
@@ -405,7 +449,7 @@ export const TOOLS = [
   },
   {
     name: 'adjust_layer',
-    description: 'Procreate Adjustments (Magic Wand): adjust hue (-180..180), saturation (-100..100), lightness (-100..100), brightness (-100..100), contrast (-100..100), warm/cool temperature (-100..100), Gaussian blur (0..64 px), paper/film noise (0..100), grayscale, invert, or posterize (2..32 levels) on a layer. Honors active selection and alphaLock.',
+    description: 'Procreate & pixel-art Adjustments: adjust hue (-180..180), saturation (-100..100), lightness (-100..100), brightness (-100..100), contrast (-100..100), temperature (-100..100), Gaussian blur (0..64 px), noise (0..100), grayscale, invert, posterize (2..32), remapPalette (recolor luminance along a preset ramp like "fire"/"ice" or custom color list), or quantizePalette (snap pixels to a palette), with optional ordered Bayer dither and allFrames=true. Honors active selection and alphaLock.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -422,24 +466,31 @@ export const TOOLS = [
         grayscale: { type: 'boolean', default: false },
         invert: { type: 'boolean', default: false },
         posterize: { type: 'integer', minimum: 2, maximum: 32, description: 'Quantize each channel to N levels' },
+        remapPalette: { anyOf: [{ type: 'string' }, { type: 'array', items: colorSchema, minItems: 2 }], description: 'Map pixel luminance onto a dark-to-bright color ramp (preset name like "fire", "ice", "arcane", "gold", "gameboy", or array of colors)' },
+        quantizePalette: { anyOf: [{ type: 'string' }, { type: 'array', items: colorSchema, minItems: 1 }], description: 'Snap pixels to the nearest color in a preset ramp or custom color array' },
+        dither: { type: ['string', 'boolean'], description: 'Ordered Bayer dithering ("none", "bayer2", "bayer4", "bayer8", or true for "bayer4")' },
+        smoothRamp: { type: 'boolean', default: false, description: 'Interpolate smoothly along remapPalette instead of discrete pixel steps when dither="none"' },
+        allFrames: { type: 'boolean', default: false, description: 'In animation mode, apply this adjustment across every frame (1..N) in one call' },
       },
     },
   },
   {
     name: 'layer_effect',
-    description: 'Add a clean Euclidean sticker outline ("outline"), drop shadow ("shadow") or outer halo ("glow") behind a layer (or behind all visible layers with layer="all", optionally writing onto targetLayer). Pass allFrames=true in animation mode to apply across every frame in one call.',
+    description: 'Add a clean Euclidean sticker outline ("outline"), razor-sharp aliased pixel-art outline (crisp=true), drop shadow ("shadow") or outer halo ("glow") behind a layer (or behind all visible layers with layer="all", optionally writing onto targetLayer). Pass allFrames=true in animation mode to apply across every frame in one call.',
     inputSchema: {
       type: 'object',
       properties: {
         effect: { type: 'string', enum: ['outline', 'shadow', 'glow'], default: 'outline' },
         layer: { type: ['string', 'integer'], description: 'Source layer name/index, or "all" for all visible layers (default: active layer)' },
         targetLayer: { ...layerRef, description: 'Optional destination layer to paint the effect onto (e.g. a bottom "sticker" layer)' },
-        size: { type: 'number', minimum: 0, maximum: 256, default: 6, description: 'Outline thickness or spread radius in px' },
-        blur: { type: 'number', minimum: 0, maximum: 128, description: 'Blur radius in px (default 0 for outline, 4+ for shadow/glow)' },
+        size: { type: 'number', minimum: 0, maximum: 256, description: 'Outline thickness or spread radius in px (default 1 when crisp=true, else 6)' },
+        blur: { type: 'number', minimum: 0, maximum: 128, description: 'Blur radius in px (default 0 for outline/crisp, 4+ for shadow/glow)' },
         dx: { type: 'number', default: 0, description: 'Horizontal offset in px (for drop shadows)' },
         dy: { type: 'number', description: 'Vertical offset in px (default 4 for shadow, else 0)' },
         color: { ...colorSchema, description: 'Effect color (default "white" for outline/glow, semi-transparent black for shadow)' },
         opacity: { type: 'number', minimum: 0, maximum: 1, default: 1 },
+        crisp: { type: 'boolean', default: false, description: 'Aliased pixel-perfect outline with zero anti-alias blur' },
+        connectivity: { type: 'integer', enum: [4, 8], default: 4, description: 'For crisp=true outlines: 4 (cardinal neighbors) or 8 (includes diagonal corners)' },
         allFrames: { type: 'boolean', default: false, description: 'In animation mode, apply this effect to every frame (1..N) in one call' },
       },
     },
@@ -620,6 +671,7 @@ export const TOOLS = [
             mode: { type: 'string', enum: ['scale', 'canvas'], default: 'scale', description: '"scale" resizes artwork; "canvas" expands/crops canvas bounds without stretching' },
             anchor: { type: 'string', enum: ['center', 'top-left', 'top', 'top-right', 'left', 'right', 'bottom-left', 'bottom', 'bottom-right'], default: 'center' },
             filter: { type: 'string', enum: ['bilinear', 'nearest'], default: 'bilinear' },
+            interpolation: { type: 'string', enum: ['bilinear', 'nearest'], description: 'Alias for filter ("nearest" scales pixel art cleanly by exact pixel blocks)' },
           },
           required: ['width', 'height'],
         },
@@ -1021,6 +1073,7 @@ export class DrawingBoard {
       case 'select_frame': return this.selectFrame(a);
       case 'next_frame': return this.nextFrame(a);
       case 'save_frames': return this.saveFrames(a.directory);
+      case 'save_spritesheet': return this.saveSpritesheetTool(a);
       case 'save_animation': return this.saveAnimation(a);
       case 'save_video': return this.saveVideo(a);
       case 'save_svg': return this.saveSvgTool(a);
@@ -1175,7 +1228,8 @@ export class DrawingBoard {
     const first = blank.fork();
     const timeline = Array(frames).fill(null);
     timeline[0] = first;
-    const live = await this.startDrawing(first, subject, { frames: timeline, blank, fps, frame: 1 });
+    const durations = Array(frames).fill(null);
+    const live = await this.startDrawing(first, subject, { frames: timeline, durations, blank, fps, frame: 1 });
     return text(`Created a ${width}x${height} animation with ${frames} frames at ${fps} fps. Draw on frame 1 with the usual tools. Use select_frame to draw the other frames and save_animation for playback.${bigHint(width, height)}${live}`);
   }
 
@@ -1185,11 +1239,12 @@ export class DrawingBoard {
   }
 
   animationInfo() {
-    const { frames, fps, frame } = this.requireAnimation();
-    return { frame, frameCount: frames.length, fps };
+    const { frames, durations, fps, frame } = this.requireAnimation();
+    const hasCustom = Array.isArray(durations) && durations.some((d) => d != null);
+    return { frame, frameCount: frames.length, fps, ...(hasCustom && { frameDurations: durations }) };
   }
 
-  selectFrame({ frame, copyFrom, clearLayers, activeLayer }) {
+  selectFrame({ frame, copyFrom, clearLayers, activeLayer, durationMs }) {
     const animation = this.requireAnimation();
     const { frames, blank } = animation;
     const valid = (n) => Number.isInteger(n) && n >= 1 && n <= frames.length;
@@ -1197,7 +1252,16 @@ export class DrawingBoard {
     if (copyFrom !== undefined && (!valid(copyFrom) || copyFrom === frame)) {
       throw new Error(`copyFrom must be a different frame number from 1 to ${frames.length}`);
     }
+    if (durationMs !== undefined && durationMs !== null) {
+      if (!Number.isFinite(+durationMs) || +durationMs < 10 || +durationMs > 60000) {
+        throw new Error('durationMs must be between 10 and 60000 (or null to reset)');
+      }
+    }
     const index = frame - 1;
+    animation.durations ||= Array(frames.length).fill(null);
+    if (durationMs !== undefined) {
+      animation.durations[index] = durationMs === null ? null : Math.round(+durationMs);
+    }
     const prev = this.canvas;
     if (copyFrom !== undefined) frames[index] = (frames[copyFrom - 1] ?? blank).fork();
     frames[index] ??= blank.fork();
@@ -1224,16 +1288,17 @@ export class DrawingBoard {
     const switched = animation.frame !== frame;
     animation.frame = frame;
     if (switched) this.feedbackChanged();
+    const durNote = animation.durations[index] != null ? ` (${animation.durations[index]}ms)` : '';
     const extra = notes.length ? `\nCleared for redraw:\n${notes.join('\n')}` : '';
-    return text(`Selected ${this.status()}${extra}`);
+    return text(`Selected ${this.status()}${durNote}${extra}`);
   }
 
-  nextFrame({ frame, copyFrom, clearLayers, activeLayer } = {}) {
+  nextFrame({ frame, copyFrom, clearLayers, activeLayer, durationMs } = {}) {
     const animation = this.requireAnimation();
     const src = copyFrom ?? animation.frame;
     const dst = frame ?? animation.frame + 1;
     if (dst > animation.frames.length) throw new Error(`Already at frame ${animation.frame}/${animation.frames.length}`);
-    return this.selectFrame({ frame: dst, ...(dst !== src && { copyFrom: src }), clearLayers, activeLayer });
+    return this.selectFrame({ frame: dst, ...(dst !== src && { copyFrom: src }), clearLayers, activeLayer, ...(durationMs !== undefined && { durationMs }) });
   }
 
   frameCanvas(frame) {
@@ -1309,26 +1374,77 @@ export class DrawingBoard {
   }
 
   animationPNG(maxSide = 0, loops = 0) {
-    const { frames, blank, fps } = this.requireAnimation();
+    const { frames, durations, blank, fps } = this.requireAnimation();
     const w = blank.width, h = blank.height;
     const k = maxSide > 0 && Math.max(w, h) > maxSide ? maxSide / Math.max(w, h) : 1;
     const W = Math.max(1, Math.round(w * k)), H = Math.max(1, Math.round(h * k));
+    const customDurations = Array.isArray(durations) && durations.some((d) => d != null) ? durations : null;
     return encodeAPNG(W, H, frames.map((frame) => () => {
       const px = (frame ?? blank).composite();
       return k < 1 ? resize(px, w, h, W, H) : px;
-    }), fps, loops);
+    }), fps, loops, customDurations);
+  }
+
+  saveSpritesheetTool(a = {}) {
+    if (!a.path) throw new Error('path is required');
+    const outPng = resolve(String(a.path));
+    const outJson = a.jsonPath ? resolve(String(a.jsonPath)) : outPng.replace(/\.png$/i, '') + '.json';
+    const scale = a.scale ?? 1;
+    if (!Number.isInteger(scale) || scale < 1 || scale > 16) throw new Error('scale must be a whole number from 1 to 16');
+    const padding = a.padding ?? 0;
+    if (!Number.isInteger(padding) || padding < 0 || padding > 64) throw new Error('padding must be a whole number from 0 to 64');
+    const background = a.background != null ? this.parseColor(a.background) : null;
+    const baseName = a.name ? String(a.name).trim() : basename(outPng).replace(/\.[^.]+$/, '');
+
+    let width, height, fps = 24, frameGetters, durationsMs;
+    if (this.animation) {
+      const { frames, durations, blank, fps: animFps } = this.animation;
+      fps = animFps;
+      width = blank.width;
+      height = blank.height;
+      const sFrame = a.startFrame ?? 1;
+      const eFrame = a.endFrame ?? frames.length;
+      if (!Number.isInteger(sFrame) || !Number.isInteger(eFrame) || sFrame < 1 || eFrame > frames.length || sFrame > eFrame) {
+        throw new Error(`startFrame (${sFrame}) and endFrame (${eFrame}) must satisfy 1 <= startFrame <= endFrame <= ${frames.length}`);
+      }
+      const slice = frames.slice(sFrame - 1, eFrame);
+      const defaultMs = Math.max(1, Math.round(1000 / fps));
+      frameGetters = slice.map((f) => () => (f ?? blank).composite());
+      durationsMs = slice.map((_, idx) => durations?.[sFrame - 1 + idx] ?? defaultMs);
+    } else {
+      const c = this.requireCanvas();
+      width = c.width;
+      height = c.height;
+      frameGetters = [() => c.composite()];
+      durationsMs = [Math.round(1000 / fps)];
+    }
+
+    const sheet = buildSpriteSheet({
+      width, height, frames: frameGetters, durationsMs, fps,
+      columns: a.columns, padding, scale, background,
+      imageName: basename(outPng), name: baseName,
+      loop: a.loop !== false, pivot: a.pivot, frameTags: a.frameTags,
+    });
+    mkdirSync(dirname(outPng), { recursive: true });
+    mkdirSync(dirname(outJson), { recursive: true });
+    const pngBuf = encodePNG(sheet.width, sheet.height, sheet.data);
+    writeFileSync(outPng, pngBuf);
+    writeFileSync(outJson, JSON.stringify(sheet.json, null, 2) + '\n', 'utf8');
+    return text(`Saved ${sheet.width}x${sheet.height} sprite sheet (${ frameGetters.length } frames, ${sheet.columns}x${sheet.rows} grid, ${sheet.scale}x nearest) to ${outPng} and Aseprite JSON to ${outJson}`);
   }
 
   async saveAnimation(a) {
-    const { frames, blank, fps } = this.requireAnimation();
+    const { frames, durations, blank, fps } = this.requireAnimation();
     if (!a.path) throw new Error('path is required');
     const out = resolve(String(a.path));
     const loops = a.loops ?? 0, quality = a.quality ?? 85;
     if (!Number.isInteger(loops) || loops < 0 || loops > 20) throw new Error('loops must be a whole number from 0 to 20');
     if (!Number.isInteger(quality) || quality < 1 || quality > 100) throw new Error('quality must be a whole number from 1 to 100');
+    const hasCustomDurations = Array.isArray(durations) && durations.some((d) => d != null);
     mkdirSync(dirname(out), { recursive: true });
     if (/\.webp$/i.test(out)) {
       const w = await writeWebP(out, { width: blank.width, height: blank.height, fps, loops, quality, log: this.log,
+        durationsMs: hasCustomDurations ? durations : null,
         frames: frames.map((f) => () => (f ?? blank).composite()) });
       return text(`Saved a ${w.width}x${w.height} animated WebP with ${w.frames} frames at ${fps} fps (${+w.seconds.toFixed(2)} s, ${(w.bytes / 1024).toFixed(1)} KB, loops=${w.loops}) to ${out}`);
     }
@@ -1336,15 +1452,25 @@ export class DrawingBoard {
       const stride = Math.max(1, Math.min(10, Math.round(a.stride ?? 1)));
       const outW = a.width != null ? Math.max(16, Math.round(+a.width)) : blank.width;
       const outH = Math.max(16, Math.round((blank.height * outW) / blank.width));
-      const picked = frames.filter((_, i) => i % stride === 0);
-      const delay = Math.max(20, Math.round((1000 * stride) / fps));
+      const pickedIndices = [];
+      for (let i = 0; i < frames.length; i += stride) pickedIndices.push(i);
+      const defaultSingle = Math.max(10, Math.round(1000 / fps));
+      const delay = hasCustomDurations
+        ? pickedIndices.map((startIdx) => {
+          let sum = 0;
+          for (let s = 0; s < stride && startIdx + s < frames.length; s++) {
+            sum += durations[startIdx + s] ?? defaultSingle;
+          }
+          return Math.max(20, Math.round(sum));
+        })
+        : Math.max(20, Math.round((1000 * stride) / fps));
       const bg = blank.layers[0].paper ? blank.layers[0].paper.slice(0, 3) : [255, 255, 255];
-      const gif = encodeGIF(outW, outH, picked.map((f) => () => {
-        const px = (f ?? blank).composite();
+      const gif = encodeGIF(outW, outH, pickedIndices.map((fi) => () => {
+        const px = (frames[fi] ?? blank).composite();
         return outW !== blank.width || outH !== blank.height ? resize(px, blank.width, blank.height, outW, outH) : px;
       }), { delay, loop: loops, background: bg });
       writeFileSync(out, gif);
-      return text(`Saved a ${outW}x${outH} looping GIF with ${picked.length} frames (${(gif.length / 1024).toFixed(1)} KB) to ${out}`);
+      return text(`Saved a ${outW}x${outH} looping GIF with ${pickedIndices.length} frames (${(gif.length / 1024).toFixed(1)} KB) to ${out}`);
     }
     const png = this.animationPNG(0, loops);
     writeFileSync(out, png);
@@ -1452,7 +1578,36 @@ export class DrawingBoard {
     const action = a.action ?? 'list';
     if (action === 'list') {
       const custom = Object.fromEntries(Object.entries(this.customPalette).map(([k, v]) => [k, { rgba: v, hex: rgbaToHex(v), hsl: formatHsl(v) }]));
-      return text(JSON.stringify({ custom, builtIn: Object.keys(PALETTE), selected: { rgba: this.color, hex: rgbaToHex(this.color), hsl: formatHsl(this.color) } }, null, 1));
+      return text(JSON.stringify({ custom, builtIn: Object.keys(PALETTE), ramps: Object.keys(COLOR_RAMPS), selected: { rgba: this.color, hex: rgbaToHex(this.color), hsl: formatHsl(this.color) } }, null, 1));
+    }
+    if (action === 'ramps') {
+      return text(JSON.stringify({ count: Object.keys(COLOR_RAMPS).length, ramps: COLOR_RAMPS }, null, 1));
+    }
+    if (action === 'ramp') {
+      const colors = a.ramp != null
+        ? getPresetRamp(a.ramp, a.steps)
+        : generateHueShiftedRamp(a.base != null ? this.parseColor(a.base) : this.color, {
+          steps: a.steps ?? 7, shadowShift: a.shadowShift, highlightShift: a.highlightShift,
+        });
+      const saved = [];
+      if (a.savePrefix || a.save) {
+        const pfx = String(a.savePrefix || a.ramp || 'ramp').trim().toLowerCase();
+        colors.forEach((item, idx) => {
+          const key = `${pfx}_${idx + 1}`;
+          this.customPalette[key] = [...item.rgba];
+          item.swatch = key;
+          saved.push(key);
+        });
+      }
+      const baseHex = a.ramp == null ? rgbaToHex(a.base != null ? this.parseColor(a.base) : this.color) : undefined;
+      return text(JSON.stringify({
+        ramp: a.ramp ? String(a.ramp).toLowerCase() : 'hue_shifted',
+        ...(baseHex && { base: baseHex }),
+        steps: colors.length,
+        hexes: colors.map((c) => c.hex),
+        colors,
+        ...(saved.length && { savedSwatches: saved }),
+      }, null, 1));
     }
     if (action === 'set') {
       const added = {};
@@ -1484,10 +1639,10 @@ export class DrawingBoard {
     if (action === 'harmony') {
       const base = a.base != null ? this.parseColor(a.base) : this.color;
       const scheme = a.scheme ?? 'shading';
-      const colors = colorHarmony(base, scheme);
+      const colors = colorHarmony(base, scheme, { steps: a.steps, shadowShift: a.shadowShift, highlightShift: a.highlightShift });
       const saved = [];
-      if (a.savePrefix) {
-        const pfx = String(a.savePrefix).trim().toLowerCase();
+      if (a.savePrefix || a.save) {
+        const pfx = String(a.savePrefix || scheme).trim().toLowerCase();
         for (const item of colors) {
           const key = `${pfx}_${item.role}`;
           this.customPalette[key] = [...item.rgba];
@@ -1509,16 +1664,36 @@ export class DrawingBoard {
       }
       return text(JSON.stringify({ rgba: mixed, hex: rgbaToHex(mixed), hsl: formatHsl(mixed), ratio: a.ratio ?? 0.5, selected: !!a.select, ...(swatch && { savedAs: swatch }) }, null, 1));
     }
-    throw new Error(`Unknown action "${action}". Choose list, set, delete, clear, harmony or mix.`);
+    throw new Error(`Unknown action "${action}". Choose list, set, delete, clear, harmony, mix, ramp or ramps.`);
   }
 
   adjustLayerTool(a = {}) {
-    const c = this.requireCanvas();
-    const keys = ['hue', 'saturation', 'lightness', 'brightness', 'contrast', 'temperature', 'blur', 'noise', 'grayscale', 'invert', 'posterize'];
+    const keys = ['hue', 'saturation', 'lightness', 'brightness', 'contrast', 'temperature', 'blur', 'noise', 'grayscale', 'invert', 'posterize', 'remapPalette', 'quantizePalette'];
     const active = keys.filter((k) => a[k] != null && a[k] !== 0 && a[k] !== false);
     if (!active.length) throw new Error(`Pass at least one adjustment: ${keys.join(', ')}`);
-    const li = c.adjustLayer(a.layer, a);
-    return text(`Adjusted layer "${c.layers[li].name}" (${active.map((k) => `${k}=${a[k]}`).join(', ')}).`);
+    const ditherMode = resolveDitherMode(a.dither);
+    const adjOpts = { ...a, dither: ditherMode, parseColor: (col) => this.parseColor(col) };
+    const summary = active.map((k) => `${k}=${typeof a[k] === 'object' ? `[${a[k].length} colors]` : a[k]}`).concat(ditherMode !== 'none' ? [`dither=${ditherMode}`] : []).join(', ');
+    if (a.allFrames) {
+      const { frames, blank } = this.requireAnimation();
+      let applied = 0;
+      for (let i = 0; i < frames.length; i++) {
+        if (!frames[i]) {
+          const canApplyBlank = a.layer == null || blank.layers.some((l, idx) => idx === +a.layer || l.name.toLowerCase() === String(a.layer).trim().toLowerCase());
+          if (!canApplyBlank) continue;
+          frames[i] = blank.fork();
+        }
+        const fc = frames[i];
+        fc.unpack();
+        fc.adjustLayer(a.layer, adjOpts);
+        if (fc !== this.canvas) fc.pack();
+        applied++;
+      }
+      return text(`Adjusted across ${applied} animation frame(s) (${summary}).`);
+    }
+    const c = this.requireCanvas();
+    const li = c.adjustLayer(a.layer, adjOpts);
+    return text(`Adjusted layer "${c.layers[li].name}" (${summary}).`);
   }
 
   setSelectionTool(a = {}) {
@@ -1654,11 +1829,20 @@ export class DrawingBoard {
     const r = a.r != null ? +a.r : (a.shape ? Math.max(1, Math.hypot(bbox.x1 - bbox.x0, bbox.y1 - bbox.y0) / 2) : Math.hypot(c.width, c.height) / 2);
     const r0 = a.r0 != null ? +a.r0 : 0;
     const opacity = a.opacity != null ? +a.opacity : 1;
-    const op = { type: 'gradient', gradientType: type, x0, y0, x1, y1, cx, cy, r, r0, stops, opacity, ...(a.shape && { shape: a.shape, shapeArgs }) };
+    const ditherMode = resolveDitherMode(a.dither);
+    const steps = a.steps != null ? Math.max(2, Math.min(256, Math.round(+a.steps))) : undefined;
+    const op = {
+      type: 'gradient', gradientType: type, x0, y0, x1, y1, cx, cy, r, r0, stops, opacity,
+      ...(ditherMode !== 'none' && { dither: ditherMode }),
+      ...(steps && { steps }),
+      ...(a.shape && { shape: a.shape, shapeArgs }),
+    };
     const li = a.layer == null ? c.active : c.layerIndex(a.layer);
     const run = () => { c.drawGradient(op); pushLayerOp(c, op, li); };
     if (a.layer == null) { c.snapshot(); run(); } else c.onLayer(li, run);
-    return text(`Painted ${type} gradient (${stops.length} stops)${a.shape ? ` inside ${a.shape}` : ''} on layer "${c.layers[li].name}".`);
+    const ditherNote = ditherMode !== 'none' ? `, dither=${ditherMode}` : '';
+    const stepsNote = steps ? `, ${steps} steps` : '';
+    return text(`Painted ${type} gradient (${stops.length} stops${stepsNote}${ditherNote})${a.shape ? ` inside ${a.shape}` : ''} on layer "${c.layers[li].name}".`);
   }
 
   drawTextTool(a = {}) {
@@ -1723,13 +1907,17 @@ export class DrawingBoard {
   layerEffectTool(a = {}) {
     const effect = a.effect ?? 'outline';
     if (!['outline', 'shadow', 'glow'].includes(effect)) throw new Error('effect must be "outline", "shadow" or "glow"');
-    const size = a.size != null ? +a.size : 6;
-    const blur = a.blur != null ? +a.blur : (effect === 'outline' ? 0 : 4);
+    const crisp = !!a.crisp;
+    const connectivity = a.connectivity != null ? +a.connectivity : 4;
+    if (crisp && connectivity !== 4 && connectivity !== 8) throw new Error('connectivity must be 4 or 8');
+    const size = a.size != null ? +a.size : (crisp ? 1 : 6);
+    const blur = a.blur != null ? +a.blur : (crisp || effect === 'outline' ? 0 : 4);
     const dx = a.dx != null ? +a.dx : 0;
     const dy = a.dy != null ? +a.dy : (effect === 'shadow' ? 4 : 0);
     const color = a.color != null ? this.parseColor(a.color) : (effect === 'shadow' ? [0, 0, 0, 115] : [255, 255, 255, 255]);
     const opacity = a.opacity != null ? +a.opacity : 1;
     const allVisible = a.layer === 'all';
+    const crispProps = crisp ? { crisp: true, connectivity } : {};
 
     const applyOnCanvas = (c) => {
       if (allVisible) {
@@ -1742,7 +1930,7 @@ export class DrawingBoard {
           c.layers[targetIdx] = { ...c.layers[targetIdx], visible: saved };
           c.onLayer(targetIdx, () => {
             c.clearLayer();
-            c.applyLayerEffect(src, { effect, size, blur, dx, dy, color, opacity, behind: true }, targetIdx);
+            c.applyLayerEffect(src, { effect, size, blur, dx, dy, color, opacity, ...crispProps, behind: true }, targetIdx);
           });
         } else {
           const src = c.composite();
@@ -1754,20 +1942,20 @@ export class DrawingBoard {
           c.layers.splice(insertAt, 0, { name, visible: true, opacity: 1, data: new Uint8ClampedArray(c.width * c.height * 4), ops: [] });
           if (c.active >= insertAt) c.active++;
           targetIdx = insertAt;
-          c.applyLayerEffect(src, { effect, size, blur, dx, dy, color, opacity, behind: false }, targetIdx);
+          c.applyLayerEffect(src, { effect, size, blur, dx, dy, color, opacity, ...crispProps, behind: false }, targetIdx);
         }
-        return `Applied ${effect} (size ${size}px) from all visible layers onto layer "${c.layers[targetIdx].name}".`;
+        return `Applied ${crisp ? 'crisp ' : ''}${effect} (size ${size}px) from all visible layers onto layer "${c.layers[targetIdx].name}".`;
       }
       const srcIdx = c.layerIndex(a.layer);
       const dstIdx = a.targetLayer != null ? c.layerIndex(a.targetLayer) : srcIdx;
       const srcPx = layerPixels(c.layers[srcIdx]);
-      const op = { type: 'effect', effect, size, blur, dx, dy, color, opacity, behind: true };
+      const op = { type: 'effect', effect, size, blur, dx, dy, color, opacity, ...crispProps, behind: true };
       c.onLayer(dstIdx, () => {
         c.applyLayerEffect(srcPx, op, dstIdx);
         if (dstIdx === srcIdx) pushLayerOp(c, op, dstIdx);
         else c.layers[dstIdx] = { ...c.layers[dstIdx], ops: [] };
       });
-      return `Applied ${effect} (size ${size}px) ${dstIdx === srcIdx ? `behind layer "${c.layers[srcIdx].name}"` : `from "${c.layers[srcIdx].name}" onto "${c.layers[dstIdx].name}"`}.`;
+      return `Applied ${crisp ? 'crisp ' : ''}${effect} (size ${size}px) ${dstIdx === srcIdx ? `behind layer "${c.layers[srcIdx].name}"` : `from "${c.layers[srcIdx].name}" onto "${c.layers[dstIdx].name}"`}.`;
     };
 
     if (a.allFrames) {

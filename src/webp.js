@@ -20,12 +20,15 @@ export function frameDurationsMs(count, fps) {
  *   loops: 0 = loop forever, 1..20 = repeat count; quality: 1..100 (100 = lossless, <100 = mixed lossy/lossless)
  * @returns {Promise<{ width: number, height: number, frames: number, seconds: number, loops: number, bytes: number }>}
  */
-export async function writeWebP(out, { width, height, fps, frames, loops = 0, quality = 85, log = () => {},
+export async function writeWebP(out, { width, height, fps, frames, durationsMs = null, loops = 0, quality = 85, log = () => {},
   img2webp = process.env.DRAWING_MCP_IMG2WEBP || 'img2webp' }) {
   if (!frames.length) throw new Error('No frames to write');
   const work = mkdtempSync(join(tmpdir(), 'drawing-mcp-webp-'));
   const tmp = join(dirname(out), `.${basename(out)}.${process.pid}.tmp.webp`);
-  const durations = frameDurationsMs(frames.length, fps);
+  const baseDurations = frameDurationsMs(frames.length, fps);
+  const durations = durationsMs
+    ? baseDurations.map((d, i) => (durationsMs[i] != null && Number.isFinite(+durationsMs[i]) && +durationsMs[i] > 0 ? Math.max(10, Math.round(+durationsMs[i])) : d))
+    : baseDurations;
   const started = Date.now();
   try {
     const mode = quality >= 100 ? ['-lossless', '-m', '2'] : ['-lossy', '-q', String(quality), '-m', '2'];
