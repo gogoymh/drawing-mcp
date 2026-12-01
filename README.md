@@ -279,15 +279,15 @@ flowchart LR
 | `set_symmetry` | Symmetry guide (`vertical`, `horizontal`, `quadrant`, `radial` + kaleidoscope `mirror`) |
 | `set_pose_guide` | 3D-to-2D articulated character mannequin &amp; proportion guide (`realistic`, `anime`, `chibi`, 10 poses, `yaw`, `lean`, `crouch`, 2-bone IK hand/foot targets); returns projected 2D joint coordinates, overlays in `view_canvas({ guides: true })`, or stamps onto a draft layer |
 | `set_selection` | Selection mask (`shape`, `fromLayer`, `magicWand`, `feather`, `add`/`subtract`/`intersect`, `invert`, `clear`) |
-| `stroke` | Drag a brush through `[x, y]` or pressure-sensitive `[x, y, pressure]` points (`smooth` splines, `closed` loops, `quadratic`/`cubic` Beziers, multi-stroke batches) |
-| `draw_gradient` | Multi-stop smooth `linear` or `radial` gradient across the canvas or clipped inside a shape |
+| `stroke` | Drag a brush through `[x, y]` or pressure-sensitive `[x, y, pressure]` points (`smooth` splines with sharp corners where a point is given twice, `closed` loops, `quadratic`/`cubic` Beziers, multi-stroke batches), or once around a `shape` (ellipse, rectangle, rounded rectangle, arc); `outline` inks the stroke and `join` merges it into paint already there |
+| `draw_gradient` | Multi-stop smooth `linear` or `radial` gradient, or one flat `color`, across the canvas or clipped inside a shape (smooth polygons keep a sharp corner where a vertex is given twice) |
 | `draw_light` | Luminous painterly lighting (`pool`, `beam`, `ring`, `sparkle`, `flare`) with `add`/`screen`/`normal` blending, symmetry, and selection support |
 | `draw_texture` | Deterministic FBM procedural organic textures (`clouds`, `watercolor`, `grain`, `wood`, `marble`, `foliage`, `ripples`) with optional `tileable` seamless wrapping and `shape` clipping |
-| `draw_scatter` | Deterministic seeded organic scatter &amp; branching (`petals`, `leaves`, `snow`, `rain`, `sparks`, `bubbles`, `stars`, `bokeh`, `dust`, `branch` lightning/twigs/cracks, `cloud` one-call anime cumulus with lit crown and shaded base) |
+| `draw_scatter` | Deterministic seeded organic scatter &amp; branching (`petals`, `leaves`, `snow`, `rain`, `sparks`, `bubbles`, `stars`, `bokeh`, `dust`, `branch` lightning/twigs/cracks, `cloud` one-call anime cumulus with lit crown and shaded base, as a dome or filling the `shape` outline you give it) |
 | `draw_text` | Global Unicode typography — renders any language &amp; script (Latin, CJK, Arabic/RTL, Indic, Thai, Cyrillic, Greek, Emoji) with `sans`, `round`, `bold`, `serif`, `mono`, `pixel`, custom `fontFamily`, alignment, wrapping, rotation, and sticker `outlineColor` |
-| `fill` | Paint bucket with tolerance, `referenceLayer` / `sampleAll` lineart coloring, and `expand` anti-alias gap fill |
+| `fill` | Paint bucket with tolerance, `referenceLayer` / `sampleAll` lineart coloring, `expand` anti-alias gap fill, `closeGaps` for outlines whose lines do not quite meet, and a warning when the paint spills to the canvas edges |
 | `erase` | Erase a path (`smooth`/`curve`/pressure), a shape, or a whole layer in one call; the selected brush and color stay |
-| `layer_effect` / `adjust_layer` | Euclidean sticker `outline`, drop `shadow`, and outer `glow` (`allFrames: true`); adjustments (`hue`, `saturation`, `lightness`, `brightness`, `contrast`, `temperature`, Gaussian `blur`, `noise`, `grayscale`, `invert`, `posterize`, smooth `gradientMap`, `allFrames`) |
+| `layer_effect` / `adjust_layer` | Euclidean sticker `outline`, drop `shadow`, and outer `glow` (`allFrames: true`, `replace` to redraw a line layer after the part changed); adjustments (`hue`, `saturation`, `lightness`, `brightness`, `contrast`, `temperature`, Gaussian `blur`, `noise`, `grayscale`, `invert`, `posterize`, smooth `gradientMap`, `allFrames`) |
 | `get_pixel` | Read one RGBA pixel of the picture or of one layer |
 | `add_layer` / `set_layer` | Add or update layers: visibility, opacity, rename, 17 `blendMode`s (`normal`, `multiply`, `screen`, `overlay`, `add`, `darken`, `lighten`, `color_dodge`, `color_burn`, `soft_light`, `hard_light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`), `alphaLock`, `clipToBelow` |
 | `move_layer` / `duplicate_layer` | Reorder layers (`up`, `down`, `top`, `bottom`, `above`, `below`, index) / duplicate a layer with pixels, vector ops, and flags |
@@ -295,7 +295,7 @@ flowchart LR
 | `copy_layer` / `transform_layer` | Copy layers across frames / shift, scale, `flipX`/`flipY`, rotate or edge-wrap held strokes without blur |
 | `merge_layers` / `delete_layer` | Merge down (`all: true` to flatten) / drop a layer |
 | `undo` / `redo` | Step backward or forward (up to 30 levels, layer &amp; canvas actions included) |
-| `view_canvas` | View picture or one layer as PNG, with `crop` zoom, coordinate `grid`, symmetry/selection/pose `guides`, animation `onionSkin`, multi-frame `sheet`, or side-by-side `compare` with a reference (same crop and grid on both halves) |
+| `view_canvas` | View picture or one layer as PNG, with `crop` zoom, coordinate `grid`, symmetry/selection/pose `guides`, animation `onionSkin`, multi-frame `sheet`, or side-by-side `compare` with a reference (same crop and grid on both halves; `referenceOnly` shows just the reference) |
 | `save_canvas` / `save_svg` | Write flattened PNG (or `.svg` automatically) / export scalable layered vector SVG (`mode: auto|vector|raster`, `textAsPath`, `animated` CSS keyframes) |
 | `save_frames` / `save_animation` | Write numbered RGBA PNGs / animated WebP (`.webp`), looping APNG (`.png`), or animated GIF (`.gif`) |
 | `save_video` | Write the animation as an H.264 MP4 for Shorts, Reels and TikTok (`loops`, `scale`, `background`, optional `audio` muxing; needs `ffmpeg`) |

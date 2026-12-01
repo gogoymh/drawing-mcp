@@ -59,8 +59,9 @@ const shapeProps = {
   endAngle: { type: 'number', description: 'arc: end angle in degrees' },
   close: { type: ['string', 'boolean'], description: 'arc: "pie", "chord", or false (open curve)' },
   angle: { type: 'number', description: 'Shape rotation in degrees around its center' },
-  smooth: { type: ['boolean', 'number'], description: 'polygon: smooth closed spline through vertices' },
+  smooth: { type: ['boolean', 'number'], description: 'polygon: smooth closed spline through vertices; give a vertex twice in a row to keep it a sharp corner (hair tip, collar point)' },
 };
+const STROKE_SHAPES = ['rectangle', 'rounded_rectangle', 'ellipse', 'arc'];
 /** "Lines: pencil (...) pen (...). Paint: ..." for the select_brush description. */
 const brushMenu = () => Object.entries(BRUSH_GROUPS).map(([g, title]) =>
   `${title}: ${Object.entries(BRUSHES).filter(([, b]) => b.group === g).map(([k, b]) => `${k} (${b.description})`).join(' ')}`).join('\n');
@@ -286,30 +287,37 @@ export const TOOLS = [
   },
   {
     name: 'stroke',
-    description: 'Paint by dragging a brush through points. Points can be [x, y] or Apple Pencil-style [x, y, pressure] (pressure 0.05-1 modulates width and optional pressureOpacity). Pass smooth=true for a smooth Catmull-Rom spline, curve="quadratic"|"cubic" for Bezier control points, and closed=true to loop a stroke back to its start (ideal before ColorDrop fill). Honors active symmetry guide unless symmetry=false. Optional inline brush, size, opacity, hardness, angle, taper, color and layer apply to this call only.',
+    description: 'Paint by dragging a brush through points. Points can be [x, y] or Apple Pencil-style [x, y, pressure] (pressure 0.05-1 modulates width and optional pressureOpacity). Pass smooth=true for a smooth Catmull-Rom spline (a point given twice in a row stays a sharp corner), curve="quadratic"|"cubic" for Bezier control points, and closed=true to loop a stroke back to its start (ideal before ColorDrop fill). Or pass shape instead of points to run the brush once around an ellipse, rectangle, rounded_rectangle or arc (QuickShape: iris rings, buttons, wheels, frames). Honors active symmetry guide unless symmetry=false. Optional inline brush, size, opacity, hardness, angle, taper, color and layer apply to this call only.',
     inputSchema: {
       type: 'object',
       properties: {
         points: { ...points, description: 'Points of one stroke: [[x, y], ...] or [[x, y, pressure], ...]' },
         strokes: { type: 'array', items: points, description: 'Several strokes drawn in order' },
-        smooth: { type: ['boolean', 'number'], description: 'Smooth spline through points (true or tension 0-1)' },
+        smooth: { type: ['boolean', 'number'], description: 'Smooth spline through points (true or tension 0-1). Give a point twice in a row to keep a sharp corner there' },
         closed: { type: 'boolean', default: false, description: 'Close the stroke path smoothly back to its first point' },
+        shape: { type: 'string', enum: STROKE_SHAPES, description: 'Instead of points: stroke the outline of this shape with the brush (ellipse: cx, cy, rx, ry; rectangle/rounded_rectangle: x, y, width, height, radius; arc: cx, cy, rx, ry, startAngle, endAngle)' },
+        x: shapeProps.x, y: shapeProps.y, width: shapeProps.width, height: shapeProps.height, radius: shapeProps.radius,
+        cx: shapeProps.cx, cy: shapeProps.cy, rx: shapeProps.rx, ry: shapeProps.ry,
+        startAngle: shapeProps.startAngle, endAngle: shapeProps.endAngle, close: shapeProps.close,
+        rotation: { type: 'number', description: 'shape: rotation in degrees around its center' },
         curve: { type: 'string', enum: ['catmull', 'quadratic', 'cubic'], description: 'Curve interpolation mode (quadratic: [p0,cp,p1,...], cubic: [p0,cp1,cp2,p1,...])' },
         symmetry: { type: 'boolean', description: 'Set false to temporarily bypass active symmetry guide for this stroke' },
         ...inlinePaintProps,
         angle: { type: 'number', description: 'Optional nib angle in degrees for flat brushes' },
         outline: { ...colorSchema, description: 'Line colour drawn around each stroke in the same call: an inked hair lock, ribbon or cel shape (e.g. ink brush, pressure 1 to 0.1, outline "#221e1c")' },
         outlineWidth: { type: 'number', minimum: 0.5, maximum: 32, default: 3, description: 'Outline thickness in px' },
+        join: { type: 'boolean', default: false, description: 'With outline: leave the line out where the layer already has paint, so a lock, tuft or spike added to an existing shape grows out of it instead of being ringed all round' },
       },
     },
   },
   {
     name: 'draw_gradient',
-    description: 'Paint a smooth linear or radial gradient across the canvas or clipped inside a shape (rectangle, rounded_rectangle, ellipse, arc, polygon). Pass from + to for a 2-color gradient, or stops=[{ offset: 0..1, color }, ...] for multi-stop skies, lighting and shading.',
+    description: 'Paint a smooth linear or radial gradient, or one flat color, across the canvas or clipped inside a shape (rectangle, rounded_rectangle, ellipse, arc, polygon). Pass color for a flat fill (block a cel part: shape="polygon", smooth=true, points, color), from + to for a 2-color gradient, or stops=[{ offset: 0..1, color }, ...] for multi-stop skies, lighting and shading.',
     inputSchema: {
       type: 'object',
       properties: {
         type: { type: 'string', enum: ['linear', 'radial'], default: 'linear' },
+        color: { ...colorSchema, description: 'Flat fill: one color everywhere instead of a gradient' },
         from: { ...colorSchema, description: 'Start color (offset 0) when stops is omitted' },
         to: { ...colorSchema, description: 'End color (offset 1) when stops is omitted' },
         stops: {
@@ -392,7 +400,7 @@ export const TOOLS = [
   },
   {
     name: 'draw_scatter',
-    description: 'Scatter deterministic seeded organic elements, atmospheric particles, or branching natural paths in one call: "petals" (cherry blossoms/petals), "leaves", "snow", "rain" (angled streaks), "sparks" (glowing embers), "bubbles" (glossy specular bubbles), "stars" (night starfield + twinkles), "bokeh" (out-of-focus light discs), "dust" (fireflies/floating motes), or "branch" (organic recursive lightning bolts, tree twigs, roots, or cracks with forks), or "cloud" (one anime-style cumulus filling area: puffy lit top, gently lumpy blue-shaded base; colors=[lit, shade], count = puffs, size = puff radius range, change seed for a new shape). Honors selection and alphaLock.',
+    description: 'Scatter deterministic seeded organic elements, atmospheric particles, or branching natural paths in one call: "petals" (cherry blossoms/petals), "leaves", "snow", "rain" (angled streaks), "sparks" (glowing embers), "bubbles" (glossy specular bubbles), "stars" (night starfield + twinkles), "bokeh" (out-of-focus light discs), "dust" (fireflies/floating motes), or "branch" (organic recursive lightning bolts, tree twigs, roots, or cracks with forks), or "cloud" (one anime-style cumulus: puffy lit top, blue-shaded base; colors=[lit, shade], count = puffs, size = puff radius range, change seed for a new shape. With area it is a dome on a gently lumpy flat base; with shape="polygon" and the outline you see, the cloud takes that silhouette with puffs along its edge). Honors selection and alphaLock.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -419,7 +427,7 @@ export const TOOLS = [
         taper: { type: 'number', minimum: 0, maximum: 1, default: 0.75, description: 'branch: tip taper amount' },
         glow: { type: 'number', minimum: 0, maximum: 64, default: 0, description: 'branch: optional luminous outer halo radius in px (great for lightning/magic)' },
         layer: layerRef,
-        shape: { type: 'string', enum: SHAPES, description: 'Optional shape to confine scattered elements inside' },
+        shape: { type: 'string', enum: SHAPES, description: 'Optional shape to confine scattered elements inside (cloud: the silhouette the cloud fills)' },
         ...shapeProps,
         points: { ...points, description: 'polygon vertices when shape="polygon"' },
       },
@@ -472,7 +480,7 @@ export const TOOLS = [
   },
   {
     name: 'fill',
-    description: 'Paint bucket (Procreate ColorDrop): fill the connected area around (x, y) within tolerance (0-255). Pass referenceLayer (e.g. "lineart") or sampleAll=true to color cleanly on a layer underneath lineart without touching the ink, and expand (1-8 px) to tuck paint under anti-aliased edges.',
+    description: 'Paint bucket (Procreate ColorDrop): fill the connected area around (x, y) within tolerance (0-255). Pass referenceLayer (e.g. "lineart") or sampleAll=true to color cleanly on a layer underneath lineart without touching the ink, expand (1-8 px) to tuck paint under anti-aliased edges, and closeGaps (px) when the outline was drawn by hand and its lines may not quite meet. The reply warns when the paint spilled out to the canvas edges.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -481,6 +489,7 @@ export const TOOLS = [
         sampleAll: { type: 'boolean', default: false, description: 'Detect boundaries across all visible layers while painting only on the target layer' },
         referenceLayer: { ...layerRef, description: 'Optional Reference layer (e.g. lineart) whose boundaries guide the fill on the target layer' },
         expand: { type: 'integer', minimum: 0, maximum: 8, default: 0, description: 'Expand filled region by N pixels to avoid anti-aliased halo gaps under lineart' },
+        closeGaps: { type: 'integer', minimum: 0, maximum: 16, default: 0, description: 'Keep the paint inside an outline with small openings: gaps up to about 2x this many px count as closed (3 suits hand-plotted lines)' },
         color: colorSchema,
         opacity: { type: 'number', minimum: 0, maximum: 1 },
         layer: layerRef,
@@ -565,13 +574,14 @@ export const TOOLS = [
   },
   {
     name: 'layer_effect',
-    description: 'Add a clean Euclidean sticker outline ("outline"), drop shadow ("shadow") or outer halo ("glow") behind a layer (or behind all visible layers with layer="all", optionally writing onto targetLayer). Pass allFrames=true in animation mode to apply across every frame in one call.',
+    description: 'Add a clean Euclidean sticker outline ("outline"), drop shadow ("shadow") or outer halo ("glow") behind a layer (or behind all visible layers with layer="all", optionally writing onto targetLayer; replace=true redraws a line layer after the part changed). Pass allFrames=true in animation mode to apply across every frame in one call.',
     inputSchema: {
       type: 'object',
       properties: {
         effect: { type: 'string', enum: ['outline', 'shadow', 'glow'], default: 'outline' },
         layer: { type: ['string', 'integer'], description: 'Source layer name/index, or "all" for all visible layers (default: active layer)' },
         targetLayer: { ...layerRef, description: 'Optional destination layer to paint the effect onto (e.g. a bottom "sticker" layer)' },
+        replace: { type: 'boolean', default: false, description: 'With targetLayer: erase the target first, so running the outline again after you edit the part replaces the old line instead of adding to it' },
         size: { type: 'number', minimum: 0, maximum: 256, default: 6, description: 'Outline thickness or spread radius in px' },
         blur: { type: 'number', minimum: 0, maximum: 128, description: 'Blur radius in px (default 0 for outline, 4+ for shadow/glow)' },
         dx: { type: 'number', default: 0, description: 'Horizontal offset in px (for drop shadows)' },
@@ -851,6 +861,7 @@ export const TOOLS = [
         onionSkin: { type: ['boolean', 'integer'], description: 'In animation mode, ghost 1-3 previous (rose) and next (cyan) frames underneath' },
         sheet: { type: 'boolean', default: false, description: 'In animation mode, view all frames side by side on a numbered contact sheet' },
         compare: { type: 'string', description: 'Reference PNG path: show your picture and the reference (stretched to the canvas, same crop) side by side to spot where shapes drift. With grid, both halves get the same rulers so you can read reference positions directly' },
+        referenceOnly: { type: 'boolean', default: false, description: 'With compare: show only the reference (same crop, scale and grid), at twice the room. For reading positions before there is anything of yours to compare' },
       },
     },
   },
@@ -1272,17 +1283,24 @@ export class DrawingBoard {
         const erase = a.color == null && !!this.brush.erase;
         const li = a.layer == null ? c.active : c.layerIndex(a.layer);
         const expand = a.expand != null ? Math.max(0, Math.min(8, Math.round(+a.expand))) : 0;
+        const closeGaps = a.closeGaps != null ? Math.max(0, Math.min(16, Math.round(+a.closeGaps))) : 0;
+        const report = {};
         let sampleData = null;
         if (a.referenceLayer != null) sampleData = layerPixels(c.layers[c.layerIndex(a.referenceLayer)]);
         else if (a.sampleAll) sampleData = c.composite();
         let n = 0;
         const run = () => {
-          n = c.floodFill(a.x, a.y, erase ? c.eraseColor() : color, a.tolerance ?? 0, opacity, { sampleData, expand });
-          pushLayerOp(c, { type: 'fill', x: Math.floor(a.x), y: Math.floor(a.y), tolerance: a.tolerance ?? 0, opacity, expand, color: [...color], erase }, li);
+          n = c.floodFill(a.x, a.y, erase ? c.eraseColor() : color, a.tolerance ?? 0, opacity, { sampleData, expand, closeGaps, report });
+          pushLayerOp(c, { type: 'fill', x: Math.floor(a.x), y: Math.floor(a.y), tolerance: a.tolerance ?? 0, opacity, expand, ...(closeGaps && { closeGaps }), color: [...color], erase }, li);
         };
         if (a.layer == null) { c.snapshot(); run(); } else c.onLayer(li, run);
         const refNote = a.referenceLayer != null ? ` using reference layer "${c.layers[c.layerIndex(a.referenceLayer)].name}"` : a.sampleAll ? ' sampling all visible layers' : '';
-        return text(`Filled ${n} pixel(s)${refNote}.`);
+        // An agent cannot see the spill: say so when the paint reached every side of the canvas.
+        const share = Math.round((n / (c.width * c.height)) * 100);
+        const leak = report.edges === 4 && n > 0
+          ? ` The paint reached all four canvas edges (${share}% of the canvas): if this was meant to stay inside an outline, the outline has a gap. Undo, then close the line or pass closeGaps=${Math.max(3, closeGaps * 2)}.`
+          : '';
+        return text(`Filled ${n} pixel(s)${refNote}${closeGaps ? `, gaps up to about ${closeGaps * 2}px closed` : ''}.${leak}`);
       }
       case 'erase': return this.erase(a);
       case 'get_pixel': {
@@ -1874,15 +1892,22 @@ export class DrawingBoard {
 
   strokeTool(a) {
     const c = this.requireCanvas();
-    const list = a.strokes || (a.points ? [a.points] : null);
-    if (!list || !list.length) throw new Error('Pass points (one stroke) or strokes (several)');
-    const closed = !!a.closed;
+    let list = a.strokes || (a.points ? [a.points] : null);
+    // QuickShape: the brush runs once around the shape; the outline is already dense and closed, so it is used as it is.
+    const quick = a.shape != null && !list;
+    if (quick) {
+      if (!STROKE_SHAPES.includes(a.shape)) throw new Error(`stroke shape must be one of: ${STROKE_SHAPES.join(', ')} (for a polygon pass points with closed=true)`);
+      list = [shapeGeometry(a.shape, { ...a, angle: a.rotation, smooth: false }).outline];
+    }
+    if (!list || !list.length) throw new Error('Pass points (one stroke), strokes (several) or a shape to stroke around');
+    const closed = !!a.closed && !quick;
     const raw = list.map((s) => s.map((p) => {
       const [x, y, pr] = Array.isArray(p) ? p : [p?.x, p?.y, p?.pressure];
       if (!Number.isFinite(+x) || !Number.isFinite(+y)) throw new Error(`Invalid point ${JSON.stringify(p)}`);
       return pr != null ? [+x, +y, Math.max(0.05, Math.min(1, +pr))] : [+x, +y];
     }));
     const clean = raw.map((pts) => {
+      if (quick) return pts;
       if (a.curve === 'quadratic' || a.curve === 'cubic') {
         const out = bezierPolyline(pts, a.curve);
         return closed && out.length >= 2 ? [...out, out[0]] : out;
@@ -1896,13 +1921,24 @@ export class DrawingBoard {
     const xforms = a.symmetry === false ? symmetryTransforms(null, c.width, c.height) : symmetryTransforms(this.symmetry, c.width, c.height);
     const { brushName, brush, color } = this.resolveStyle(a, true);
     const li = a.layer == null ? c.active : c.layerIndex(a.layer);
-    const curveMeta = { ...(a.curve && { curve: a.curve }), ...(a.smooth && { smooth: a.smooth }), ...(closed && { closed: true }) };
+    const curveMeta = quick ? {} : { ...(a.curve && { curve: a.curve }), ...(a.smooth && { smooth: a.smooth }), ...(closed && { closed: true }) };
     // Outline: the same path painted wider in the line colour first, so the stroke sits inside a clean inked edge.
     const lineColor = a.outline != null ? this.parseColor(a.outline) : null;
     const lineW = Math.max(0.5, Math.min(32, +(a.outlineWidth ?? 3)));
     const inked = (b) => ({ ...b, size: b.size + lineW * 2, opacity: 1, hardness: Math.max(b.hardness ?? 0.9, 0.9) });
+    // join: the line lands only where the layer was empty, so the new stroke merges with the paint it touches.
+    const join = !!a.join && !!lineColor;
+    let before = null;
+    const unlineOldPaint = () => {
+      if (!before) return;
+      const d = c.data;
+      for (let i = 0; i < d.length; i += 4) {
+        if (before[i + 3] >= 128) { d[i] = before[i]; d[i + 1] = before[i + 1]; d[i + 2] = before[i + 2]; d[i + 3] = before[i + 3]; }
+      }
+    };
     let totalStrokes = 0;
     const run = () => {
+      if (join) before = c.data.slice();
       if (xforms.length > 1 && brush.tip === 'flat') {
         for (const xf of xforms) {
           const xfClean = clean.map((s) => s.map(xf.mapPoint));
@@ -1913,6 +1949,7 @@ export class DrawingBoard {
           if (lineColor) {
             const lb = inked(xfBrush);
             xfClean.forEach((s, k) => c.stroke(s, lb, lineColor, seeds[k]));
+            unlineOldPaint();
             pushLayerOp(c, { type: 'stroke', brushName, brush: lb, color: [...lineColor], strokes: xfClean, rawStrokes: xfRaw, seeds, ...curveMeta }, li);
           }
           xfClean.forEach((s, k) => { c.stroke(s, xfBrush, color, seeds[k]); this.recorder.frame(c); });
@@ -1926,15 +1963,18 @@ export class DrawingBoard {
         if (lineColor) {
           const lb = inked(brush);
           allClean.forEach((s, k) => c.stroke(s, lb, lineColor, seeds[k]));
+          unlineOldPaint();
           pushLayerOp(c, { type: 'stroke', brushName, brush: lb, color: [...lineColor], strokes: allClean, rawStrokes: allRaw, seeds, ...curveMeta }, li);
         }
         allClean.forEach((s, k) => { c.stroke(s, brush, color, seeds[k]); this.recorder.frame(c); });
         pushLayerOp(c, { type: 'stroke', brushName, brush: { ...brush }, color: [...color], strokes: allClean, rawStrokes: allRaw, seeds, ...curveMeta }, li);
         totalStrokes = allClean.length;
       }
+      // The held strokes no longer describe the layer (part of the line was left out): keep it as pixels.
+      if (join) c.layers[li] = { ...c.layers[li], ops: [] };
     };
     if (a.layer == null) { c.snapshot(); run(); } else c.onLayer(li, run);
-    return text(`Drew ${totalStrokes} stroke(s) with ${brushName}${lineColor ? ` and a ${lineW}px outline` : ''}${xforms.length > 1 ? ` (${this.symmetry.mode} symmetry ×${xforms.length})` : ''}.`);
+    return text(`Drew ${totalStrokes} stroke(s) with ${brushName}${quick ? ` around ${a.shape === 'ellipse' ? 'an' : 'a'} ${a.shape}` : ''}${lineColor ? ` and a ${lineW}px outline${join ? ' joined to the paint already there' : ''}` : ''}${xforms.length > 1 ? ` (${this.symmetry.mode} symmetry ×${xforms.length})` : ''}.`);
   }
 
   drawGradientTool(a = {}) {
@@ -1942,8 +1982,13 @@ export class DrawingBoard {
     const type = a.type ?? 'linear';
     if (type !== 'linear' && type !== 'radial') throw new Error('type must be "linear" or "radial"');
     let stops = a.stops;
-    if (!stops?.length) {
-      if (a.from == null || a.to == null) throw new Error('Pass stops=[{ offset, color }, ...] or both from and to colors');
+    // color alone is a flat fill: the same colour at both ends.
+    const flat = !stops?.length && a.color != null && a.from == null && a.to == null;
+    if (flat) {
+      const col = this.parseColor(a.color);
+      stops = [{ offset: 0, color: col }, { offset: 1, color: col }];
+    } else if (!stops?.length) {
+      if (a.from == null || a.to == null) throw new Error('Pass color (flat fill), both from and to colors, or stops=[{ offset, color }, ...]');
       stops = [{ offset: 0, color: this.parseColor(a.from) }, { offset: 1, color: this.parseColor(a.to) }];
     } else {
       stops = stops.map((s) => ({ offset: +s.offset, color: this.parseColor(s.color) }));
@@ -1966,7 +2011,8 @@ export class DrawingBoard {
     const li = a.layer == null ? c.active : c.layerIndex(a.layer);
     const run = () => { c.drawGradient(op); pushLayerOp(c, op, li); };
     if (a.layer == null) { c.snapshot(); run(); } else c.onLayer(li, run);
-    return text(`Painted ${type} gradient (${stops.length} stops)${a.shape ? ` inside ${a.shape}` : ''} on layer "${c.layers[li].name}".`);
+    const where = `${a.shape ? ` inside ${a.shape}` : ''} on layer "${c.layers[li].name}"`;
+    return text(flat ? `Filled flat ${rgbaToHex(stops[0].color)}${where}.` : `Painted ${type} gradient (${stops.length} stops)${where}.`);
   }
 
   setPoseGuideTool(a = {}) {
@@ -2176,12 +2222,14 @@ export class DrawingBoard {
         for (const i of except) { const px = layerPixels(c.layers[i]); for (let k = 0; k < mask.length; k++) mask[k] = Math.max(mask[k], px[k * 4 + 3] / 255); }
         op.exceptMask = mask;
       }
+      const replace = !!a.replace && dstIdx !== srcIdx;
       c.onLayer(dstIdx, () => {
+        if (replace) c.clearLayer(); // the old line goes, so a re-run after editing the part leaves no stale outline
         c.applyLayerEffect(srcPx, op, dstIdx);
         if (dstIdx === srcIdx && !except.length) pushLayerOp(c, op, dstIdx);
         else c.layers[dstIdx] = { ...c.layers[dstIdx], ops: [] };
       });
-      return `Applied ${effect} (size ${size}px) ${dstIdx === srcIdx ? `behind layer "${c.layers[srcIdx].name}"` : `from "${c.layers[srcIdx].name}" onto "${c.layers[dstIdx].name}"`}.`;
+      return `Applied ${effect} (size ${size}px) ${dstIdx === srcIdx ? `behind layer "${c.layers[srcIdx].name}"` : `from "${c.layers[srcIdx].name}" onto "${c.layers[dstIdx].name}"${replace ? ', replacing what was there' : ''}`}.`;
     };
 
     if (a.allFrames) {
@@ -2321,7 +2369,8 @@ export class DrawingBoard {
 
   viewCanvasTool(a = {}) {
     // A look at the whole current picture counts as a check; crops, single layers and other frames do not.
-    if (!a.crop && a.layer == null && a.frame == null) this.unseen = 0;
+    if (a.referenceOnly && !a.compare) throw new Error('referenceOnly needs compare=<reference PNG path>');
+    if (!a.crop && a.layer == null && a.frame == null && !a.referenceOnly) this.unseen = 0;
     if (a.sheet) {
       const { frames, blank, fps, frame: activeFrame } = this.requireAnimation();
       const n = frames.length;
@@ -2439,16 +2488,20 @@ export class DrawingBoard {
       }
       let rs = scale === 1 ? rb : upscaleNearest(rb, viewW, viewH, scale);
       if (a.grid) rs = withGrid(rs);
-      const gap = 6;
-      pngW = outW * 2 + gap;
-      pngPx = new Uint8ClampedArray(pngW * outH * 4).fill(255);
-      for (let y = 0; y < outH; y++) {
-        pngPx.set(scaled.subarray(y * outW * 4, (y + 1) * outW * 4), y * pngW * 4);
-        pngPx.set(rs.subarray(y * outW * 4, (y + 1) * outW * 4), (y * pngW + outW + gap) * 4);
+      if (a.referenceOnly) pngPx = rs;
+      else {
+        const gap = 6;
+        pngW = outW * 2 + gap;
+        pngPx = new Uint8ClampedArray(pngW * outH * 4).fill(255);
+        for (let y = 0; y < outH; y++) {
+          pngPx.set(scaled.subarray(y * outW * 4, (y + 1) * outW * 4), y * pngW * 4);
+          pngPx.set(rs.subarray(y * outW * 4, (y + 1) * outW * 4), (y * pngW + outW + gap) * 4);
+        }
       }
     }
     const png = encodePNG(pngW, outH, pngPx);
-    const cropNote = (a.crop ? ` · crop (${ox},${oy} ${viewW}x${viewH})` : '') + (a.compare ? ' · left: your picture, right: reference' : '');
+    const cropNote = (a.crop ? ` · crop (${ox},${oy} ${viewW}x${viewH})` : '')
+      + (a.compare ? (a.referenceOnly ? ' · the reference only, not your picture' : ' · left: your picture, right: reference') : '');
     const gridNote = a.grid ? ' · grid on' : '';
     const guideNote = a.guides ? ' · guides on' : '';
     const onionNote = a.onionSkin ? ' · onionSkin on' : '';

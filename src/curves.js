@@ -14,7 +14,51 @@ function toPt(p) {
   return p?.pressure != null ? [+p.x, +p.y, Math.max(0.05, Math.min(1, +p.pressure))] : [+p.x, +p.y];
 }
 
-/** Centripetal Catmull-Rom spline passing smoothly through every point (preserving optional 3rd pressure coordinate). */
+const samePt = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= 1e-3;
+
+/**
+ * Drop repeated points and remember where they were: a point given twice in a row is a sharp corner
+ * (a hair tip, a collar point) inside an otherwise smooth curve. A closed path that ends on its first
+ * point is only an explicit closure, not a corner.
+ */
+function dedupeCorners(pts, closed) {
+  const clean = [pts[0]], corner = [false];
+  for (let i = 1; i < pts.length; i++) {
+    if (samePt(pts[i], clean.at(-1))) corner[clean.length - 1] = true;
+    else { clean.push(pts[i]); corner.push(false); }
+  }
+  if (closed && clean.length > 2 && samePt(clean[0], clean.at(-1))) {
+    if (corner.pop()) corner[0] = true;
+    clean.pop();
+  }
+  return { clean, corner };
+}
+
+/** The smooth runs between corners (each shares its end points with its neighbours), or null when there is no corner. */
+function cornerRuns(clean, corner, closed) {
+  const n = clean.length;
+  const at = [];
+  for (let i = 0; i < n; i++) if (corner[i] && (closed || (i > 0 && i < n - 1))) at.push(i);
+  if (!at.length || n < 3) return null;
+  const runs = [];
+  if (closed) {
+    for (let k = 0; k < at.length; k++) {
+      const from = at[k], to = at[(k + 1) % at.length];
+      const run = [clean[from]];
+      for (let i = (from + 1) % n; ; i = (i + 1) % n) { run.push(clean[i]); if (i === to) break; }
+      runs.push(run);
+    }
+  } else {
+    const cuts = [0, ...at, n - 1];
+    for (let k = 0; k + 1 < cuts.length; k++) runs.push(clean.slice(cuts[k], cuts[k + 1] + 1));
+  }
+  return runs;
+}
+
+/**
+ * Centripetal Catmull-Rom spline passing smoothly through every point (preserving optional 3rd pressure coordinate).
+ * A point repeated twice in a row stays a sharp corner: the curve is smooth up to it and smooth again after it.
+ */
 export function smoothPolyline(points, closed = false, tension = 0.5) {
   const pts = points.map(toPt);
   const hasP = pts.some((p) => p.length >= 3);
@@ -22,14 +66,20 @@ export function smoothPolyline(points, closed = false, tension = 0.5) {
   if (pts.length < (closed ? 3 : 2)) return pts;
   if (!closed && pts.length === 2) return pts;
   // Deduplicate adjacent identical points so knot intervals never collapse to zero.
-  const clean = [norm(pts[0])];
-  for (let i = 1; i < pts.length; i++) {
-    if (Math.hypot(pts[i][0] - clean.at(-1)[0], pts[i][1] - clean.at(-1)[1]) > 1e-3) clean.push(norm(pts[i]));
-  }
-  if (closed && clean.length > 2 && Math.hypot(clean[0][0] - clean.at(-1)[0], clean[0][1] - clean.at(-1)[1]) <= 1e-3) clean.pop();
+  const { clean, corner } = dedupeCorners(pts.map(norm), closed);
   const n = clean.length;
   if (n < (closed ? 3 : 2)) return clean;
   if (!closed && n === 2) return clean;
+  const runs = cornerRuns(clean, corner, closed);
+  if (runs) {
+    const joined = [];
+    for (const run of runs) {
+      const part = run.length < 3 ? run : smoothPolyline(run, false, tension);
+      for (let i = joined.length ? 1 : 0; i < part.length; i++) joined.push(part[i]);
+    }
+    if (closed) joined.pop(); // a closed path leaves the return to its first point to the caller, as below
+    return joined;
+  }
 
   const at = (i) => {
     if (closed) return clean[((i % n) + n) % n];
@@ -127,13 +177,17 @@ export function bezierPolyline(points, kind = 'cubic') {
 /** Convert Catmull-Rom control points to cubic Bezier segments [{ p0, c1, c2, p1 }] for clean native SVG paths. */
 export function catmullToBezierSegments(points, closed = false, tension = 0.5) {
   const pts = points.map((p) => (Array.isArray(p) ? [+p[0], +p[1]] : [+p.x, +p.y]));
-  const clean = pts.length ? [pts[0]] : [];
-  for (let i = 1; i < pts.length; i++) {
-    if (Math.hypot(pts[i][0] - clean.at(-1)[0], pts[i][1] - clean.at(-1)[1]) > 1e-3) clean.push(pts[i]);
-  }
-  if (closed && clean.length > 2 && Math.hypot(clean[0][0] - clean.at(-1)[0], clean[0][1] - clean.at(-1)[1]) <= 1e-3) clean.pop();
+  if (!pts.length) return [];
+  const { clean, corner } = dedupeCorners(pts, closed);
   const n = clean.length;
   if (n < 2) return [];
+  // Same corners as smoothPolyline, so the SVG path matches the painted one.
+  const runs = cornerRuns(clean, corner, closed);
+  if (runs) {
+    return runs.flatMap((run) => (run.length < 3
+      ? [{ p0: run[0], c1: run[0], c2: run[1], p1: run[1] }]
+      : catmullToBezierSegments(run, false, tension)));
+  }
   const at = (i) => {
     if (closed) return clean[((i % n) + n) % n];
     if (i < 0) return [2 * clean[0][0] - clean[1][0], 2 * clean[0][1] - clean[1][1]];

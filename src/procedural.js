@@ -548,6 +548,110 @@ function drawTaperedPath(canvas, pts, startW, endW, color, opacity = 1, glow = 0
 }
 
 /**
+ * A cumulus that fills the silhouette the caller drew. Puffs ride along the outline (smaller on the underside,
+ * so the base stays calmer than the crown), the inside is solid, and light falls from above as in the dome cloud.
+ */
+function paintCloudInShape(canvas, opts, rng, lit, shade, opacity) {
+  const W = canvas.width, H = canvas.height;
+  const g = shapeGeometry(opts.shape, opts.shapeArgs || opts, opts.shapeArgs?.points || opts.points);
+  const ring = g.polygon;
+  if (!ring || ring.length < 3) return { count: 0 };
+  const next = (i) => ring[(i + 1) % ring.length];
+  const segLen = (i) => Math.hypot(next(i)[0] - ring[i][0], next(i)[1] - ring[i][1]);
+  let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity, area2 = 0, perimeter = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const [x, y] = ring[i], [nx, ny] = next(i);
+    bx0 = Math.min(bx0, x); bx1 = Math.max(bx1, x); by0 = Math.min(by0, y); by1 = Math.max(by1, y);
+    area2 += x * ny - nx * y;
+    perimeter += segLen(i);
+  }
+  const bh = Math.max(8, by1 - by0);
+  const rMin = Math.max(2, Array.isArray(opts.size) ? +opts.size[0] : bh * 0.07);
+  const rMax = Math.max(rMin, Array.isArray(opts.size) ? +opts.size[1] : (opts.size != null ? +opts.size : bh * 0.18));
+  const n = Math.max(6, Math.min(240, Math.round(+(opts.count ?? perimeter / ((rMin + rMax) * 0.45)))));
+  const spacing = perimeter / n;
+  const inward = area2 > 0 ? 1 : -1; // y grows downward: a positive shoelace sum means the inside lies to the right of travel
+
+  // Puffs strung along the outline, each set a little inside so it bulges past the line that was drawn.
+  const puffs = [];
+  let seg = 0, segStart = 0;
+  for (let i = 0; i < n; i++) {
+    const t = ((i + rng.range(0.2, 0.8)) / n) * perimeter;
+    while (seg < ring.length - 1 && segStart + segLen(seg) < t) { segStart += segLen(seg); seg++; }
+    const a = ring[seg], b = next(seg), len = Math.max(1e-6, segLen(seg));
+    const u = clamp01((t - segStart) / len);
+    const nx = (-(b[1] - a[1]) / len) * inward, ny = ((b[0] - a[0]) / len) * inward; // unit normal into the shape
+    const under = -ny > 0.35; // the outward normal points down: this stretch is the underside
+    const r = Math.max(spacing * 0.75, rng.range(rMin, rMax) * (under ? 0.55 : 1));
+    puffs.push({ x: a[0] + (b[0] - a[0]) * u + nx * r * 0.62, y: a[1] + (b[1] - a[1]) * u + ny * r * 0.62, r, crown: -ny < -0.2 });
+  }
+  const crown = puffs.filter((p) => p.crown);
+  // Cauliflower fringe: small puffs riding on the upper rim of the crown puffs.
+  for (const p of crown) {
+    const k = 1 + Math.floor(rng.next() * 3);
+    for (let j = 0; j < k; j++) {
+      const ang = -Math.PI / 2 + rng.range(-1.1, 1.1), r = p.r * rng.range(0.22, 0.4);
+      puffs.push({ x: p.x + Math.cos(ang) * (p.r - r * 0.55), y: p.y + Math.sin(ang) * (p.r - r * 0.55), r });
+    }
+  }
+
+  const pad = Math.ceil(rMax * 1.4) + 2;
+  const x0 = Math.max(0, Math.floor(bx0 - pad)), x1 = Math.min(W - 1, Math.ceil(bx1 + pad));
+  const y0 = Math.max(0, Math.floor(by0 - pad)), y1 = Math.min(H - 1, Math.ceil(by1 + pad));
+  if (x1 < x0 || y1 < y0) return { count: 0 };
+  const rw = x1 - x0 + 1, rh = y1 - y0 + 1;
+  const cov = new Float32Array(rw * rh), dim = new Float32Array(rw * rh);
+  const eachPixel = (p, fn) => {
+    const ax0 = Math.max(x0, Math.floor(p.x - p.r - 1)), ax1 = Math.min(x1, Math.ceil(p.x + p.r + 1));
+    const ay0 = Math.max(y0, Math.floor(p.y - p.r - 1)), ay1 = Math.min(y1, Math.ceil(p.y + p.r + 1));
+    for (let y = ay0; y <= ay1; y++) {
+      for (let x = ax0; x <= ax1; x++) fn((y - y0) * rw + (x - x0), x + 0.5 - p.x, y + 0.5 - p.y);
+    }
+  };
+  for (const p of puffs) eachPixel(p, (i, dx, dy) => { const c = clamp01(0.5 - (Math.hypot(dx, dy) - p.r)); if (c > cov[i]) cov[i] = c; });
+  // Volume: each crown puff shades softly on its underside, so the bumps read as round masses, not a cutout.
+  for (const p of crown) {
+    eachPixel(p, (i, dx, dy) => {
+      const d = Math.hypot(dx, dy);
+      if (d < p.r) dim[i] = Math.min(0.3, dim[i] + smoothstep(0.15, 0.95, dy / p.r) * (1 - smoothstep(0.7, 1, d / p.r)) * 0.16);
+    });
+  }
+  const rm = rasterizeShapeMask(g, W, H, 1);
+  if (rm) {
+    for (let y = Math.max(y0, rm.y0); y <= Math.min(y1, rm.y0 + rm.h - 1); y++) {
+      for (let x = Math.max(x0, rm.x0); x <= Math.min(x1, rm.x0 + rm.w - 1); x++) {
+        const m = rm.mask[(y - rm.y0) * rm.w + (x - rm.x0)], i = (y - y0) * rw + (x - x0);
+        if (m > cov[i]) cov[i] = m;
+      }
+    }
+  }
+  // Light follows the silhouette: bright under the bumpy top, shading toward the base colour.
+  const top = new Float32Array(rw).fill(Infinity);
+  for (let x = 0; x < rw; x++) for (let y = 0; y < rh; y++) if (cov[y * rw + x] > 0.5) { top[x] = y0 + y + 0.5; break; }
+  { // smooth the crown line so lighting does not band at puff joins
+    const rad = Math.max(2, Math.round(bh * 0.08)), src = top.slice();
+    for (let i = 0; i < rw; i++) {
+      let sum = 0, cnt = 0;
+      for (let j = Math.max(0, i - rad); j <= Math.min(rw - 1, i + rad); j++) if (Number.isFinite(src[j])) { sum += src[j]; cnt++; }
+      if (cnt) top[i] = sum / cnt;
+    }
+  }
+  const col = [0, 0, 0, 255];
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const i = (y - y0) * rw + (x - x0);
+      if (cov[i] <= 0) continue;
+      const py = y + 0.5, t = top[x - x0];
+      const depthBelow = Number.isFinite(t) ? (py - t) / bh : 0, height = (py - by0) / bh;
+      const light = clamp01(1 - smoothstep(0.12, 0.85, depthBelow) * 0.65 - smoothstep(0.55, 1, height) * 0.35 - dim[i]);
+      for (let k = 0; k < 3; k++) col[k] = shade[k] + (lit[k] - shade[k]) * light;
+      canvas.blend((y * W + x) * 4, col, cov[i] * opacity, false);
+    }
+  }
+  return { count: puffs.length };
+}
+
+/**
  * Paint deterministic seeded organic elements, atmospheric particles, or branching paths onto `canvas`.
  */
 export function paintScatterOnCanvas(canvas, opts = {}) {
@@ -603,11 +707,13 @@ export function paintScatterOnCanvas(canvas, opts = {}) {
 
   // Cumulus cloud: one puffy cloud filling `area`, lit from above with a flat, shaded base.
   if (kind === 'cloud') {
+    const lit = palette[0] && opts.colors ? palette[0] : (opts.color || [252, 252, 251, 255]);
+    const shade = Array.isArray(opts.colors) && opts.colors[1] ? opts.colors[1] : [150, 192, 232, 255];
+    // With a shape the cloud takes that silhouette instead of the stock dome.
+    if (opts.shape) return paintCloudInShape(canvas, opts, rng, lit, shade, opacity);
     const area = opts.area || { x: 0, y: 0, width: W, height: H };
     const ax = +area.x || 0, ay = +area.y || 0;
     const aw = Math.max(8, +(area.width ?? W)), ah = Math.max(8, +(area.height ?? H));
-    const lit = palette[0] && opts.colors ? palette[0] : (opts.color || [252, 252, 251, 255]);
-    const shade = Array.isArray(opts.colors) && opts.colors[1] ? opts.colors[1] : [150, 192, 232, 255];
     const n = Math.max(3, Math.min(160, Math.round(+(opts.count ?? Math.min(60, 10 + (aw / ah) * 10)))));
     const rMin = Array.isArray(opts.size) ? +opts.size[0] : ah * 0.1;
     const rMax = Array.isArray(opts.size) ? +opts.size[1] : (opts.size != null ? +opts.size : ah * 0.3);

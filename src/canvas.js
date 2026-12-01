@@ -1306,8 +1306,12 @@ export class Canvas {
     }
   }
 
-  /** Flood fill the contiguous region around (x, y) within tolerance, optionally sampling a reference layer/composite and expanding edges. */
-  floodFill(x, y, color, tolerance = 0, opacity = 1, { sampleData = null, expand = 0 } = {}) {
+  /**
+   * Flood fill the contiguous region around (x, y) within tolerance, optionally sampling a reference layer/composite and expanding edges.
+   * closeGaps (px) keeps the paint inside an outline whose lines do not quite meet: openings up to about twice that wide count as closed.
+   * report, when given, receives { edges } = how many canvas edges the filled region touches (4 usually means it leaked out).
+   */
+  floodFill(x, y, color, tolerance = 0, opacity = 1, { sampleData = null, expand = 0, closeGaps = 0, report = null } = {}) {
     x = Math.floor(x); y = Math.floor(y);
     const { width: W, height: H, data: d } = this;
     const ref = sampleData || d;
@@ -1322,8 +1326,72 @@ export class Canvas {
     const seen = new Uint8Array(W * H);
     const inRegion = new Uint8Array(W * H);
     const region = [];
-    const stack = [y * W + x];
-    seen[y * W + x] = 1;
+    const gap = Math.max(0, Math.min(16, Math.round(+closeGaps || 0)));
+    // Gap closing: the roomy part of the shape (more than `gap` px from any line) cannot be left through a narrow
+    // opening. The band along the lines then goes to whichever roomy area reaches it first, so thin tips and
+    // corners inside the shape still fill completely while the paint stops at the opening.
+    let far = null, start = y * W + x;
+    if (gap > 0 && x >= 0 && y >= 0 && x < W && y < H && match(start)) {
+      const dist = new Uint16Array(W * H);
+      for (let p = 0; p < W * H; p++) dist[p] = match(p) ? 65535 : 0;
+      for (let py = 0, p = 0; py < H; py++) {
+        for (let px = 0; px < W; px++, p++) {
+          if (!dist[p]) continue;
+          if (px > 0 && dist[p - 1] + 1 < dist[p]) dist[p] = dist[p - 1] + 1;
+          if (py > 0 && dist[p - W] + 1 < dist[p]) dist[p] = dist[p - W] + 1;
+        }
+      }
+      for (let py = H - 1, p = W * H - 1; py >= 0; py--) {
+        for (let px = W - 1; px >= 0; px--, p--) {
+          if (!dist[p]) continue;
+          if (px < W - 1 && dist[p + 1] + 1 < dist[p]) dist[p] = dist[p + 1] + 1;
+          if (py < H - 1 && dist[p + W] + 1 < dist[p]) dist[p] = dist[p + W] + 1;
+        }
+      }
+      // A click right next to a line starts from the nearest roomy pixel; a shape too thin to have one fills plainly.
+      let from = dist[start] > gap ? start : -1;
+      if (from < 0) {
+        const near = new Uint8Array(W * H);
+        let ring = [start];
+        near[start] = 1;
+        for (let step = 0; step < gap * 2 + 2 && from < 0 && ring.length; step++) {
+          const next = [];
+          for (const p of ring) {
+            const px = p % W, py = (p / W) | 0;
+            for (const q of [px > 0 ? p - 1 : -1, px < W - 1 ? p + 1 : -1, py > 0 ? p - W : -1, py < H - 1 ? p + W : -1]) {
+              if (q < 0 || near[q] || !dist[q]) continue;
+              near[q] = 1;
+              if (dist[q] > gap) { from = q; break; }
+              next.push(q);
+            }
+            if (from >= 0) break;
+          }
+          ring = next;
+        }
+      }
+      if (from >= 0) { far = dist; start = from; }
+    }
+    if (far) {
+      const label = new Uint8Array(W * H), queue = new Int32Array(W * H);
+      let head = 0, tail = 0;
+      const spread = (ok) => {
+        while (head < tail) {
+          const p = queue[head++], px = p % W, py = (p / W) | 0, l = label[p];
+          for (const q of [px > 0 ? p - 1 : -1, px < W - 1 ? p + 1 : -1, py > 0 ? p - W : -1, py < H - 1 ? p + W : -1]) {
+            if (q >= 0 && !label[q] && ok(q)) { label[q] = l; queue[tail++] = q; }
+          }
+        }
+      };
+      label[start] = 1;
+      queue[tail++] = start;
+      spread((q) => far[q] > gap); // 1: the roomy area the click is in
+      for (let p = 0; p < W * H; p++) if (!label[p] && far[p] > gap) { label[p] = 2; queue[tail++] = p; } // 2: every other roomy area
+      head = 0;
+      spread((q) => far[q] > 0); // the band along the lines, nearest side first
+      for (let p = 0; p < W * H; p++) if (label[p] === 1) { inRegion[p] = 1; region.push(p); }
+    }
+    const stack = far ? [] : [start];
+    seen[start] = 1;
     while (stack.length) {
       const p = stack.pop();
       if (!match(p)) continue;
@@ -1334,6 +1402,15 @@ export class Canvas {
       if (px < W - 1 && !seen[p + 1]) { seen[p + 1] = 1; stack.push(p + 1); }
       if (py > 0 && !seen[p - W]) { seen[p - W] = 1; stack.push(p - W); }
       if (py < H - 1 && !seen[p + W]) { seen[p + W] = 1; stack.push(p + W); }
+    }
+    if (report) {
+      let l = 0, r = 0, t = 0, b = 0;
+      for (const p of region) {
+        const px = p % W, py = (p / W) | 0;
+        if (px === 0) l = 1; else if (px === W - 1) r = 1;
+        if (py === 0) t = 1; else if (py === H - 1) b = 1;
+      }
+      report.edges = l + r + t + b;
     }
     // Optional anti-alias halo expansion (1..8 px) for clean ColorDrop coloring under lineart layers.
     const expSteps = Math.max(0, Math.min(8, Math.round(+expand || 0)));
@@ -1432,7 +1509,7 @@ export class Canvas {
           if (op.fill) this.fillShapeGeometry(g, op.color, op.brush.opacity, !!op.erase);
           if (op.outline) this.stroke(g.outline, op.outlineBrush || op.brush, op.outlineColor || op.color, op.seed);
         } else if (op.type === 'fill') {
-          this.floodFill(op.x, op.y, op.erase ? this.eraseColor() : op.color, op.tolerance ?? 0, op.opacity ?? 1, { expand: op.expand ?? 0 });
+          this.floodFill(op.x, op.y, op.erase ? this.eraseColor() : op.color, op.tolerance ?? 0, op.opacity ?? 1, { expand: op.expand ?? 0, closeGaps: op.closeGaps ?? 0 });
         } else if (op.type === 'erase') {
           if (op.shape) {
             const g = shapeGeometry(op.shape, op.args, op.args.points);
