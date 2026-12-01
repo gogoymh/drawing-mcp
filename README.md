@@ -93,7 +93,7 @@ Every artwork below was **painted directly by an agent through `drawing-mcp` too
 <!-- showcase:start -->
 | Native Vector SVG (`save_svg`) | Global Unicode Typography (`draw_text`) |
 |:---:|:---:|
-| <a href="examples/showcase/vector-studio.svg"><img src="examples/showcase/vector-studio.png" width="340" alt="Symmetrical golden luna moth over a blooming lotus under a crescent moon, exported as pure vector SVG"></a><br>768×768 · 17 layers · 245 vector paths · 36 gradients · 0 raster<br><a href="examples/showcase/vector-studio.svg">vector-studio.svg</a> · <a href="examples/showcase/vector-studio.png">png</a> | <a href="examples/showcase/global-typography.svg"><img src="examples/showcase/global-typography.png" width="440" alt="Aurora poster with Latin, CJK, Arabic RTL, Hindi, Thai, Cyrillic, Greek and Emoji text"></a><br>960×540 · 8 layers · live <code>&lt;text&gt;</code> in Latin, CJK, Arabic RTL, Hindi, Thai, Cyrillic, Greek &amp; Emoji · 0 raster<br><a href="examples/showcase/global-typography.svg">global-typography.svg</a> · <a href="examples/showcase/global-typography.png">png</a> |
+| <a href="examples/showcase/vector-studio.svg"><img src="examples/showcase/vector-studio.png" width="340" alt="Symmetrical golden luna moth over a blooming lotus under a crescent moon, exported as pure vector SVG"></a><br>768×768 · 17 layers · 245 vector paths · 36 gradients · 0 raster<br><a href="examples/showcase/vector-studio.svg">vector-studio.svg</a> · <a href="examples/showcase/vector-studio.png">png</a> | <a href="examples/showcase/global-typography.svg"><img src="examples/showcase/global-typography.png" width="440" alt="Aurora poster with an index of Latin, Korean, Japanese, Chinese, Arabic RTL, Hindi, Thai, Cyrillic, Greek and Emoji text"></a><br>960×540 · 11 layers · live <code>&lt;text&gt;</code> in Latin, CJK, Arabic RTL, Hindi, Thai, Cyrillic, Greek &amp; Emoji · 0 raster<br><a href="examples/showcase/global-typography.svg">global-typography.svg</a> · <a href="examples/showcase/global-typography.png">png</a> |
 <!-- showcase:end -->
 
 ### 2. Animated Stickers (`360×360` Transparent WebP &amp; APNG)
@@ -135,8 +135,8 @@ Every artwork below was **painted directly by an agent through `drawing-mcp` too
 <th align="center">Claude Fable 5.2 · Claude Code</th>
 </tr>
 <tr>
-<td align="center"><a href="examples/showcase/anime-gemini-4-neon.png"><img src="examples/showcase/anime-gemini-4-neon-timelapse.gif" width="300" alt="Timelapse of an anime girl in a sailor uniform with wind-blown hair at sunset, painted stroke by stroke"></a></td>
-<td align="center"><a href="examples/showcase/anime-claude-fable-5-2.png"><img src="examples/showcase/anime-claude-fable-5-2-timelapse.gif" width="480" alt="Timelapse of an anime girl in a sailor uniform before a summer cumulus cloud and the sea, painted stroke by stroke"></a></td>
+<td align="center"><a href="examples/showcase/anime-gemini-4-neon.png"><img src="examples/showcase/anime-gemini-4-neon-timelapse.gif" width="270" alt="Timelapse of an anime girl in a sailor uniform with wind-blown hair at sunset, painted stroke by stroke"></a></td>
+<td align="center"><a href="examples/showcase/anime-claude-fable-5-2.png"><img src="examples/showcase/anime-claude-fable-5-2-timelapse.gif" width="450" alt="Timelapse of an anime girl in a sailor uniform before a summer cumulus cloud and the sea, painted stroke by stroke"></a></td>
 </tr>
 <tr>
 <td align="center"><sub>768×1024 · 351 steps · 15 tool calls · <a href="examples/showcase/anime-gemini-4-neon-timelapse.gif">gif</a> · <a href="examples/showcase/anime-gemini-4-neon.png">png</a></sub></td>
