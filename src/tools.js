@@ -848,17 +848,50 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: {} },
   },
   {
+    name: 'set_zoom',
+    description: 'Zoom into a canvas region like Procreate or Illustrator so you can see fine details as a magnified PNG image and keep painting there. Pass a box ({x, y, width, height}), a center + magnification ({center: [x, y], factor: 4}), pan an active zoom ({dx, dy} or a new center), or zoom back out to the full canvas ({reset: true} or factor=1). Immediately returns the zoomed-in PNG image and active bounds; while zoomed in, view_canvas() and periodic auto-views show the zoomed region automatically.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        x: { type: 'number', description: 'Top-left X of zoom box in canvas pixels' },
+        y: { type: 'number', description: 'Top-left Y of zoom box in canvas pixels' },
+        width: { type: 'number', minimum: 1, description: 'Width of zoom box in canvas pixels' },
+        height: { type: 'number', minimum: 1, description: 'Height of zoom box in canvas pixels' },
+        center: {
+          type: 'array',
+          items: { type: 'number' },
+          minItems: 2,
+          maxItems: 2,
+          description: '[cx, cy] center point in canvas pixels to zoom around or pan to',
+        },
+        factor: { type: 'number', minimum: 1, maximum: 64, description: 'Zoom magnification factor (e.g. 2, 4, 8; 1 resets to full canvas)' },
+        dx: { type: 'number', description: 'Horizontal pan delta in canvas pixels for the active zoom window' },
+        dy: { type: 'number', description: 'Vertical pan delta in canvas pixels for the active zoom window' },
+        reset: { type: 'boolean', default: false, description: 'Zoom out to the full canvas and clear the active zoom viewport' },
+        scale: { type: 'integer', minimum: 1, maximum: 16, description: 'Output pixel upscale factor for the zoomed PNG (auto-computed if omitted)' },
+        grid: { type: ['boolean', 'integer'], description: 'Overlay coordinate grid lines and canvas pixel numbers (true = auto step, or integer px step)' },
+        guides: { type: 'boolean', default: false, description: 'Overlay active symmetry guide lines, selection boundary and 3D pose guide' },
+        layer: layerRef,
+        frame: { ...frameIndex, description: 'Animation frame to inspect without switching the active frame' },
+        onionSkin: { type: ['boolean', 'integer'], description: 'In animation mode, ghost 1-3 previous (rose) and next (cyan) frames underneath' },
+        compare: { type: 'string', description: 'Reference PNG path: show zoomed picture and reference side by side' },
+        referenceOnly: { type: 'boolean', default: false, description: 'With compare: show only the reference at the zoomed region' },
+      },
+    },
+  },
+  {
     name: 'view_canvas',
-    description: 'Look at the canvas (all visible layers) as a PNG image, or at one layer alone. Supports crop ({x,y,width,height} zoom into high-res details), grid (coordinate rulers), guides (overlay active symmetry axes, selection outline & 3D pose mannequin guide), frame, onionSkin (previous/next frames in rose/cyan), and sheet (grid of all animation frames).',
+    description: 'Look at the canvas (all visible layers) as a PNG image, or at one layer alone. Automatically shows the active set_zoom region when zoomed in (pass full=true to inspect the whole canvas without losing your zoom), or pass crop ({x,y,width,height}) for a one-off zoom, grid (coordinate rulers), guides (overlay active symmetry axes, selection outline & 3D pose mannequin guide), frame, onionSkin (previous/next frames in rose/cyan), and sheet (grid of all animation frames).',
     inputSchema: {
       type: 'object',
       properties: {
         scale: { type: 'integer', minimum: 1, maximum: 16 },
         layer: layerRef,
         frame: { ...frameIndex, description: 'Animation frame to inspect without switching the active frame' },
+        full: { type: 'boolean', default: false, description: 'When zoomed in with set_zoom, show the full canvas while keeping the active zoom' },
         crop: {
           type: 'object',
-          description: 'Sub-region in canvas pixels to zoom into',
+          description: 'Sub-region in canvas pixels to zoom into for this call',
           properties: { x: { type: 'integer', minimum: 0 }, y: { type: 'integer', minimum: 0 }, width: { type: 'integer', minimum: 1 }, height: { type: 'integer', minimum: 1 } },
           required: ['x', 'y', 'width', 'height'],
         },
@@ -931,7 +964,7 @@ const MUTATING = new Set([
   'new_canvas', 'new_animation', 'select_frame', 'next_frame', 'copy_layer', 'transform_layer', 'transform_canvas', 'tween_frames',
   'batch', 'stroke', 'draw_gradient', 'draw_light', 'draw_texture', 'draw_scatter', 'draw_text', 'load_image', 'layer_effect', 'adjust_layer',
   'fill', 'erase', 'undo', 'redo', 'add_layer', 'select_layer', 'set_layer', 'move_layer', 'duplicate_layer',
-  'merge_layers', 'delete_layer', 'select_brush', 'select_color', 'pick_color', 'set_symmetry', 'set_pose_guide', 'set_selection',
+  'merge_layers', 'delete_layer', 'select_brush', 'select_color', 'pick_color', 'set_symmetry', 'set_pose_guide', 'set_selection', 'set_zoom',
 ]);
 /** Tools that can change how the picture looks: the recorder captures a frame after each (stroke and batch record per step). */
 const DRAWS = new Set([
@@ -991,6 +1024,7 @@ export class DrawingBoard {
     this.onFeedback = onFeedback;
     this.autoView = autoView ?? autoViewEvery();
     this.unseen = 0;
+    this.unseenZoom = 0;
     this.feedback = [];
     this.feedbackId = 0;
     this.log = log || (() => {});
@@ -1005,6 +1039,7 @@ export class DrawingBoard {
     this.customPalette = {};
     this.symmetry = { mode: 'off' };
     this.poseGuide = null;
+    this.zoom = null;
     this.selectBrush({ brush: 'pen' });
     this.color = [...PALETTE.black];
   }
@@ -1031,14 +1066,15 @@ export class DrawingBoard {
     const sym = this.symmetry?.mode && this.symmetry.mode !== 'off' ? ` · symmetry: ${this.symmetry.mode}` : '';
     const pose = this.poseGuide ? ` · poseGuide: ${this.poseGuide.preset}` : '';
     const sel = c?.selection ? ' · selection: active' : '';
-    return `${c ? `Canvas ${c.width}x${c.height}` : 'No canvas'}${frame}${layer}${this.subject ? ` · subject: "${this.subject}"` : ''} · brush: ${this.brushName} (size ${this.brush.size}, opacity ${this.brush.opacity}) · color: rgba(${this.color.join(', ')})${sym}${pose}${sel}`;
+    const zoom = this.zoom ? ` · zoom: (${this.zoom.x},${this.zoom.y} ${this.zoom.width}x${this.zoom.height} ${this.zoom.factor}x)` : '';
+    return `${c ? `Canvas ${c.width}x${c.height}` : 'No canvas'}${frame}${layer}${this.subject ? ` · subject: "${this.subject}"` : ''} · brush: ${this.brushName} (size ${this.brush.size}, opacity ${this.brush.opacity}) · color: rgba(${this.color.join(', ')})${sym}${pose}${sel}${zoom}`;
   }
 
   async call(name, args = {}) {
     const started = Date.now();
     try {
       const result = await this.dispatch(name, args || {});
-      if (PAINTS.has(name) && !result.isError) this.unseen++;
+      if (PAINTS.has(name) && !result.isError) { this.unseen++; this.unseenZoom++; }
       if (!result.isError) this.attachAutoView(name, result);
       if (DRAWS.has(name) && !result.isError) this.recorder.frame(this.canvas);
       if (MUTATING.has(name) && !result.isError) this.changed();
@@ -1057,19 +1093,41 @@ export class DrawingBoard {
   }
 
   /**
-   * Forced self-check: after autoView painting steps without a full look, or on export of unseen changes,
-   * append the whole picture at its real resolution so the agent always sees what it painted.
+   * Forced self-check: after autoView painting steps without a look, or on export of unseen changes,
+   * append the zoomed viewport (when zoomed in during painting) or the whole picture at its real resolution.
    */
   attachAutoView(name, result) {
-    if (!this.autoView || !this.canvas || !this.unseen) return;
+    if (!this.autoView || !this.canvas) return;
     const save = SAVES.has(name);
-    if (!save && this.unseen < this.autoView) return;
+    if (save) {
+      if (!this.unseen) return;
+      const steps = this.unseen;
+      const sheet = this.animation && name !== 'save_canvas' && name !== 'save_svg';
+      const view = sheet ? this.viewCanvasTool({ sheet: true }) : this.fullView();
+      const image = view.content.find((i) => i.type === 'image');
+      const note = `\n\nFinal check before export (${steps} unseen painting step(s)): the image above is the whole ${sheet ? 'animation sheet' : 'picture'} as it is now. Compare it with what you meant to paint; fix wrong shapes, proportions, colors or covered details before going on.`;
+      const last = result.content.at(-1);
+      if (last?.type === 'text') { result.content.splice(-1, 0, image); last.text += note; } else result.content.push(image, { type: 'text', text: note.trim() });
+      this.log(`auto view: ${name} after ${steps} unseen step(s), ${Math.round(image.data.length * 0.75 / 1024)} KB`);
+      return;
+    }
+    if (this.zoom) {
+      if (this.unseenZoom < this.autoView) return;
+      const steps = this.unseenZoom;
+      const z = this.zoom;
+      const view = this.viewCanvasTool({});
+      const image = view.content.find((i) => i.type === 'image');
+      const note = `\n\nAuto zoom view after ${steps} painting step(s) (zoom ${z.x},${z.y} ${z.width}x${z.height} at ${z.factor}x): the image above shows your active zoomed region as it is now. Check details and keep painting, or call view_canvas({ full: true }) / set_zoom({ reset: true }) to check the whole picture.`;
+      const last = result.content.at(-1);
+      if (last?.type === 'text') { result.content.splice(-1, 0, image); last.text += note; } else result.content.push(image, { type: 'text', text: note.trim() });
+      this.log(`auto zoom view: ${name} after ${steps} step(s), ${Math.round(image.data.length * 0.75 / 1024)} KB`);
+      return;
+    }
+    if (this.unseen < this.autoView) return;
     const steps = this.unseen;
-    const sheet = save && this.animation && name !== 'save_canvas' && name !== 'save_svg';
-    const view = sheet ? this.viewCanvasTool({ sheet: true }) : this.fullView();
+    const view = this.fullView();
     const image = view.content.find((i) => i.type === 'image');
-    const why = save ? `Final check before export (${steps} unseen painting step(s))` : `Auto view after ${steps} painting step(s)`;
-    const note = `\n\n${why}: the image above is the whole ${sheet ? 'animation sheet' : 'picture'} as it is now. Compare it with what you meant to paint; fix wrong shapes, proportions, colors or covered details before going on.`;
+    const note = `\n\nAuto view after ${steps} painting step(s): the image above is the whole picture as it is now. Compare it with what you meant to paint; fix wrong shapes, proportions, colors or covered details before going on.`;
     const last = result.content.at(-1);
     if (last?.type === 'text') { result.content.splice(-1, 0, image); last.text += note; } else result.content.push(image, { type: 'text', text: note.trim() });
     this.log(`auto view: ${name} after ${steps} unseen step(s), ${Math.round(image.data.length * 0.75 / 1024)} KB`);
@@ -1081,6 +1139,7 @@ export class DrawingBoard {
     const scale = Math.max(1, Math.min(16, Math.ceil(256 / Math.max(c.width, c.height))));
     const px = scale === 1 ? c.composite() : upscaleNearest(c.composite(), c.width, c.height, scale);
     this.unseen = 0;
+    this.unseenZoom = 0;
     return { content: [{ type: 'image', data: encodePNG(c.width * scale, c.height * scale, px).toString('base64'), mimeType: 'image/png' }] };
   }
 
@@ -1265,6 +1324,7 @@ export class DrawingBoard {
           blendModes: BLEND_MODES,
           current: { canvas: this.canvas && { width: this.canvas.width, height: this.canvas.height }, subject: this.subject, brush: this.brushName, ...this.brush, color: this.color,
             symmetry: this.symmetry, poseGuide: this.poseGuide ? { preset: this.poseGuide.preset, proportion: this.poseGuide.proportion, bounds: this.poseGuide.bounds } : null, selection: !!this.canvas?.selection,
+            zoom: this.zoom ? { ...this.zoom } : null,
             canUndo: (this.canvas?.history?.length ?? 0) > 0, canRedo: (this.canvas?.redoHistory?.length ?? 0) > 0,
             layers: this.canvas?.layerInfo() ?? [], preview: this.previewUrl, ...(this.animation && { animation: this.animationInfo() }) },
         }, null, 1));
@@ -1364,6 +1424,7 @@ export class DrawingBoard {
       case 'tween_frames': return this.tweenFramesTool(a);
       case 'undo': return text(this.requireCanvas().undo() ? 'Undid the last action.' : 'Nothing to undo.');
       case 'redo': return text(this.requireCanvas().redo() ? 'Redid the last undone action.' : 'Nothing to redo.');
+      case 'set_zoom': return this.setZoomTool(a);
       case 'view_canvas': return this.viewCanvasTool(a);
       case 'save_canvas': {
         const c = this.requireCanvas();
@@ -1404,8 +1465,10 @@ export class DrawingBoard {
     this.subject = subject ? String(subject) : '';
     this.symmetry = { mode: 'off' };
     this.poseGuide = null;
+    this.zoom = null;
     this.recorder.reset();
     this.unseen = 0;
+    this.unseenZoom = 0;
     if (this.feedback.length) { this.feedback = []; this.feedbackChanged(); }
     if (this.preview && !this.previewUrl) {
       try { this.previewUrl = await this.preview(); } catch (err) { this.log(`preview unavailable: ${err.message}`); }
@@ -1856,9 +1919,11 @@ export class DrawingBoard {
         fr.transformCanvas(a);
         if (fr !== this.canvas) fr.pack();
       }
+      this.zoom = null;
       return text(`Transformed all ${frames.length} animation frame(s) to ${res.width}x${res.height}. ${this.status()}`);
     }
     const res = c.transformCanvas(a);
+    this.zoom = null;
     return text(`Transformed canvas to ${res.width}x${res.height}. ${this.status()}`);
   }
 
@@ -1885,7 +1950,7 @@ export class DrawingBoard {
         return fail(`Batch stopped at step ${i + 1}/${steps.length} (${tool}): ${r.content?.[0]?.text || 'failed'}`);
       }
       if (MUTATING.has(tool)) mutated = true;
-      if (PAINTS.has(tool)) this.unseen++;
+      if (PAINTS.has(tool)) { this.unseen++; this.unseenZoom++; }
       if (DRAWS.has(tool) && this.canvas) this.recorder.frame(this.canvas);
       for (const item of r.content || []) {
         if (item.type === 'image') images.push(item);
@@ -2378,10 +2443,115 @@ export class DrawingBoard {
     return this.refCache.img;
   }
 
+  setZoomTool(a = {}) {
+    const c = a.frame != null ? this.frameCanvas(a.frame) : this.requireCanvas();
+    if (a.scale != null && (!Number.isInteger(+a.scale) || +a.scale < 1 || +a.scale > 16)) {
+      throw new Error('scale must be an integer 1..16');
+    }
+    if (a.factor != null && (!Number.isFinite(+a.factor) || +a.factor < 1 || +a.factor > 64)) {
+      throw new Error('factor must be a number between 1 and 64');
+    }
+    if (a.reset || (a.factor != null && +a.factor === 1 && a.width == null && a.height == null && a.dx == null && a.dy == null)) {
+      this.zoom = null;
+      const res = this.viewCanvasTool({
+        scale: a.scale, grid: a.grid ?? false, guides: a.guides, layer: a.layer,
+        frame: a.frame, onionSkin: a.onionSkin, compare: a.compare, referenceOnly: a.referenceOnly, full: true,
+      });
+      res.content.at(-1).text = `Zoom reset to full canvas (${c.width}x${c.height}). ${res.content.at(-1).text}`;
+      return res;
+    }
+
+    let ox, oy, viewW, viewH, explicitFactor = null;
+    const hasBox = a.width != null || a.height != null || ((a.x != null || a.y != null) && a.factor == null && a.dx == null && a.dy == null && a.center == null);
+    if (hasBox) {
+      const rawW = a.width != null ? +a.width : this.zoom?.width;
+      const rawH = a.height != null ? +a.height : this.zoom?.height;
+      if (!Number.isFinite(rawW) || !Number.isFinite(rawH) || rawW < 1 || rawH < 1) {
+        throw new Error('width and height must be numbers >= 1');
+      }
+      const rawX = a.x != null ? +a.x : (this.zoom?.x ?? 0);
+      const rawY = a.y != null ? +a.y : (this.zoom?.y ?? 0);
+      if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) throw new Error('x and y must be finite numbers');
+      viewW = Math.max(1, Math.min(c.width, Math.round(rawW)));
+      viewH = Math.max(1, Math.min(c.height, Math.round(rawH)));
+      ox = Math.max(0, Math.min(c.width - viewW, Math.round(rawX)));
+      oy = Math.max(0, Math.min(c.height - viewH, Math.round(rawY)));
+    } else if (a.factor != null || (a.center != null && !this.zoom)) {
+      const f = a.factor != null ? +a.factor : 2;
+      let cx = c.width / 2, cy = c.height / 2;
+      if (a.center != null) {
+        if (!Array.isArray(a.center) || a.center.length < 2 || !Number.isFinite(+a.center[0]) || !Number.isFinite(+a.center[1])) {
+          throw new Error('center must be [x, y]');
+        }
+        cx = +a.center[0]; cy = +a.center[1];
+      } else if (this.zoom) {
+        cx = this.zoom.x + this.zoom.width / 2;
+        cy = this.zoom.y + this.zoom.height / 2;
+      }
+      viewW = Math.max(1, Math.min(c.width, Math.round(c.width / f)));
+      viewH = Math.max(1, Math.min(c.height, Math.round(c.height / f)));
+      ox = Math.max(0, Math.min(c.width - viewW, Math.round(cx - viewW / 2)));
+      oy = Math.max(0, Math.min(c.height - viewH, Math.round(cy - viewH / 2)));
+      explicitFactor = +f.toFixed(2);
+    } else if (a.center != null || a.dx != null || a.dy != null) {
+      if (!this.zoom) throw new Error('No active zoom to pan. Pass {x, y, width, height} or {center, factor} first.');
+      viewW = Math.max(1, Math.min(c.width, this.zoom.width));
+      viewH = Math.max(1, Math.min(c.height, this.zoom.height));
+      if (a.center != null) {
+        if (!Array.isArray(a.center) || a.center.length < 2 || !Number.isFinite(+a.center[0]) || !Number.isFinite(+a.center[1])) {
+          throw new Error('center must be [x, y]');
+        }
+        ox = Math.round(+a.center[0] - viewW / 2 + +(a.dx ?? 0));
+        oy = Math.round(+a.center[1] - viewH / 2 + +(a.dy ?? 0));
+      } else {
+        if ((a.dx != null && !Number.isFinite(+a.dx)) || (a.dy != null && !Number.isFinite(+a.dy))) {
+          throw new Error('dx and dy must be finite numbers');
+        }
+        ox = Math.round(this.zoom.x + +(a.dx ?? 0));
+        oy = Math.round(this.zoom.y + +(a.dy ?? 0));
+      }
+      ox = Math.max(0, Math.min(c.width - viewW, ox));
+      oy = Math.max(0, Math.min(c.height - viewH, oy));
+    } else if (this.zoom) {
+      viewW = Math.max(1, Math.min(c.width, this.zoom.width));
+      viewH = Math.max(1, Math.min(c.height, this.zoom.height));
+      ox = Math.max(0, Math.min(c.width - viewW, this.zoom.x));
+      oy = Math.max(0, Math.min(c.height - viewH, this.zoom.y));
+    } else {
+      throw new Error('Pass {x, y, width, height}, {center, factor}, {dx, dy}, or reset=true');
+    }
+
+    const prevScale = this.zoom?.scale;
+    const prevGrid = this.zoom?.grid;
+    const factor = explicitFactor ?? +Math.max(1, Math.min(c.width / viewW, c.height / viewH)).toFixed(2);
+    const nextScale = a.scale != null ? Math.round(+a.scale) : prevScale;
+    const nextGrid = a.grid !== undefined ? a.grid : prevGrid;
+    this.zoom = {
+      x: ox, y: oy, width: viewW, height: viewH, factor,
+      ...(nextScale != null && { scale: nextScale }),
+      ...(nextGrid && { grid: nextGrid }),
+    };
+    const res = this.viewCanvasTool({
+      ...(a.scale != null && { scale: nextScale }),
+      ...(a.grid !== undefined && { grid: a.grid }),
+      guides: a.guides, layer: a.layer, frame: a.frame,
+      onionSkin: a.onionSkin, compare: a.compare, referenceOnly: a.referenceOnly,
+    });
+    res.content.at(-1).text = `Zoomed into (${ox}, ${oy}) ${viewW}x${viewH} (${factor}x). ${res.content.at(-1).text}`;
+    return res;
+  }
+
   viewCanvasTool(a = {}) {
-    // A look at the whole current picture counts as a check; crops, single layers and other frames do not.
+    // A look at the whole current picture counts as a check; crops, active zoom views, single layers and other frames do not.
     if (a.referenceOnly && !a.compare) throw new Error('referenceOnly needs compare=<reference PNG path>');
-    if (!a.crop && a.layer == null && a.frame == null && !a.referenceOnly) this.unseen = 0;
+    const useZoom = !!(this.zoom && !a.crop && !a.full && !a.sheet);
+    const effCrop = a.crop || (useZoom ? this.zoom : null);
+    if (!effCrop && a.layer == null && a.frame == null && !a.referenceOnly) {
+      this.unseen = 0;
+      this.unseenZoom = 0;
+    } else if (useZoom && a.layer == null && a.frame == null && !a.referenceOnly) {
+      this.unseenZoom = 0;
+    }
     if (a.sheet) {
       const { frames, blank, fps, frame: activeFrame } = this.requireAnimation();
       const n = frames.length;
@@ -2437,25 +2607,30 @@ export class DrawingBoard {
     }
 
     let viewW = c.width, viewH = c.height, ox = 0, oy = 0;
-    if (a.crop) {
-      ox = Math.max(0, Math.min(c.width - 1, Math.floor(+a.crop.x)));
-      oy = Math.max(0, Math.min(c.height - 1, Math.floor(+a.crop.y)));
-      viewW = Math.max(1, Math.min(c.width - ox, Math.floor(+a.crop.width)));
-      viewH = Math.max(1, Math.min(c.height - oy, Math.floor(+a.crop.height)));
-      const sub = new Uint8ClampedArray(viewW * viewH * 4);
-      for (let y = 0; y < viewH; y++) {
-        sub.set(base.subarray(((oy + y) * c.width + ox) * 4, ((oy + y) * c.width + ox + viewW) * 4), y * viewW * 4);
+    if (effCrop) {
+      ox = Math.max(0, Math.min(c.width - 1, Math.floor(+effCrop.x)));
+      oy = Math.max(0, Math.min(c.height - 1, Math.floor(+effCrop.y)));
+      viewW = Math.max(1, Math.min(c.width - ox, Math.floor(+effCrop.width)));
+      viewH = Math.max(1, Math.min(c.height - oy, Math.floor(+effCrop.height)));
+      if (ox !== 0 || oy !== 0 || viewW !== c.width || viewH !== c.height) {
+        const sub = new Uint8ClampedArray(viewW * viewH * 4);
+        for (let y = 0; y < viewH; y++) {
+          sub.set(base.subarray(((oy + y) * c.width + ox) * 4, ((oy + y) * c.width + ox + viewW) * 4), y * viewW * 4);
+        }
+        base = sub;
       }
-      base = sub;
     }
 
-    const scale = a.scale ?? Math.max(1, Math.min(16, Math.ceil(256 / Math.max(viewW, viewH))));
+    const scale = a.scale ?? (useZoom
+      ? (this.zoom.scale ?? autoZoomScale(viewW, viewH, c.width, c.height))
+      : Math.max(1, Math.min(16, Math.ceil(256 / Math.max(viewW, viewH)))));
     const outW = viewW * scale, outH = viewH * scale;
     let scaled = scale === 1 ? base : upscaleNearest(base, viewW, viewH, scale);
 
     // Coordinate rulers in canvas pixels; compare puts the same ones on the reference so positions read off directly.
+    const effGrid = a.grid !== undefined ? a.grid : (useZoom ? (this.zoom.grid ?? false) : false);
     const maxDim = Math.max(viewW, viewH);
-    const step = typeof a.grid === 'number' && a.grid >= 2 ? Math.round(a.grid)
+    const step = typeof effGrid === 'number' && effGrid >= 2 ? Math.round(effGrid)
       : maxDim <= 64 ? 8 : maxDim <= 160 ? 16 : maxDim <= 320 ? 32 : maxDim <= 640 ? 64 : 100;
     const withGrid = (src) => {
       const buf = src.slice();
@@ -2482,7 +2657,7 @@ export class DrawingBoard {
       }
       return buf;
     };
-    if (a.grid) scaled = withGrid(scaled);
+    if (effGrid) scaled = withGrid(scaled);
 
     if (a.guides) {
       scaled = scaled.slice();
@@ -2493,12 +2668,12 @@ export class DrawingBoard {
     if (a.compare) { // picture | reference, same crop and scale
       const ref = this.reference(a.compare).data;
       let rb = ref;
-      if (a.crop) {
+      if (effCrop && (ox !== 0 || oy !== 0 || viewW !== c.width || viewH !== c.height)) {
         rb = new Uint8ClampedArray(viewW * viewH * 4);
         for (let y = 0; y < viewH; y++) rb.set(ref.subarray(((oy + y) * c.width + ox) * 4, ((oy + y) * c.width + ox + viewW) * 4), y * viewW * 4);
       }
       let rs = scale === 1 ? rb : upscaleNearest(rb, viewW, viewH, scale);
-      if (a.grid) rs = withGrid(rs);
+      if (effGrid) rs = withGrid(rs);
       if (a.referenceOnly) pngPx = rs;
       else {
         const gap = 6;
@@ -2511,9 +2686,9 @@ export class DrawingBoard {
       }
     }
     const png = encodePNG(pngW, outH, pngPx);
-    const cropNote = (a.crop ? ` · crop (${ox},${oy} ${viewW}x${viewH})` : '')
+    const cropNote = (a.crop ? ` · crop (${ox},${oy} ${viewW}x${viewH})` : useZoom ? ` · zoom (${ox},${oy} ${viewW}x${viewH} ${this.zoom.factor}x)` : a.full && this.zoom ? ' · full canvas (zoom kept)' : '')
       + (a.compare ? (a.referenceOnly ? ' · the reference only, not your picture' : ' · left: your picture, right: reference') : '');
-    const gridNote = a.grid ? ' · grid on' : '';
+    const gridNote = effGrid ? ' · grid on' : '';
     const guideNote = a.guides ? ' · guides on' : '';
     const onionNote = a.onionSkin ? ' · onionSkin on' : '';
     return { content: [{ type: 'image', data: png.toString('base64'), mimeType: 'image/png' },
@@ -2737,6 +2912,16 @@ function easeValue(easing, t) {
     case 'sine': return Math.sin(u * Math.PI * 2);
     default: return u;
   }
+}
+
+function autoZoomScale(viewW, viewH, canvasW, canvasH) {
+  const maxView = Math.max(viewW, viewH);
+  const maxCanvas = Math.max(canvasW, canvasH);
+  const target = Math.max(256, Math.min(768, maxCanvas));
+  const minZoom = viewW < canvasW || viewH < canvasH ? 2 : 1;
+  const raw = Math.ceil(target / maxView);
+  const maxSafe = Math.max(1, Math.floor(1280 / maxView));
+  return Math.max(1, Math.min(16, maxSafe, Math.max(minZoom, raw)));
 }
 
 function upscaleNearest(data, w, h, scale) {

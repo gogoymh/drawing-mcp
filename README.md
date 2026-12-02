@@ -16,7 +16,7 @@ Watch it paint stroke by stroke, then export PNG, SVG, stickers or video.
 [![License: MIT](https://img.shields.io/badge/License-MIT-2563eb.svg?style=flat-square)](LICENSE)
 [![Node.js >= 18](https://img.shields.io/badge/Node.js-%E2%89%A5%2018-16a34a?style=flat-square&logo=node.js&logoColor=white)](package.json)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0-0d9488?style=flat-square)](package.json)
-[![MCP Tools](https://img.shields.io/badge/MCP-49%20Tools-7c3aed?style=flat-square)](#tools)
+[![MCP Tools](https://img.shields.io/badge/MCP-50%20Tools-7c3aed?style=flat-square)](#tools)
 [![Brushes](https://img.shields.io/badge/Brushes-26-ea580c?style=flat-square)](#brushes)
 
 **Works with** Claude · Codex · Antigravity · Grok · Muse · OpenClaw · Hermes — and any MCP client
@@ -252,18 +252,18 @@ flowchart LR
 
 ## Tools
 
-49 focused MCP tools covering the complete digital painting, lighting, procedural atmosphere, animation, collaboration, and export workflow.
+50 focused MCP tools covering the complete digital painting, lighting, procedural atmosphere, animation, collaboration, and export workflow.
 
 | Category | Tools |
 |---|---|
 | **Canvas &amp; Animation** | `new_canvas` · `load_image` · `transform_canvas` · `new_animation` · `select_frame` · `next_frame` · `tween_frames` · `batch` |
 | **Brushes, Lighting, Atmosphere &amp; Guides** | `stroke` · `draw_gradient` · `draw_light` · `draw_texture` · `draw_scatter` · `draw_text` · `fill` · `erase` · `select_brush` · `select_color` · `pick_color` · `get_palette` · `manage_palette` · `set_symmetry` · `set_pose_guide` · `set_selection` |
 | **Layers &amp; Adjustments** | `add_layer` · `set_layer` · `select_layer` · `list_layers` · `get_layer` · `move_layer` · `duplicate_layer` · `copy_layer` · `transform_layer` · `merge_layers` · `delete_layer` · `layer_effect` · `adjust_layer` · `get_pixel` · `undo` · `redo` |
-| **Inspect &amp; Feedback** | `view_canvas` · `get_feedback` · `resolve_feedback` |
+| **Inspect &amp; Feedback** | `set_zoom` · `view_canvas` · `get_feedback` · `resolve_feedback` |
 | **Export** | `save_canvas` · `save_svg` · `save_frames` · `save_animation` · `save_video` · `save_timelapse` |
 
 <details>
-<summary><b>📖 Full 49-tool reference</b></summary>
+<summary><b>📖 Full 50-tool reference</b></summary>
 
 <br>
 
@@ -296,7 +296,8 @@ flowchart LR
 | `copy_layer` / `transform_layer` | Copy layers across frames / shift, scale, `flipX`/`flipY`, rotate or edge-wrap held strokes without blur |
 | `merge_layers` / `delete_layer` | Merge down (`all: true` to flatten) / drop a layer |
 | `undo` / `redo` | Step backward or forward (up to 30 levels, layer &amp; canvas actions included) |
-| `view_canvas` | View picture or one layer as PNG, with `crop` zoom, coordinate `grid`, symmetry/selection/pose `guides`, animation `onionSkin`, multi-frame `sheet`, or side-by-side `compare` with a reference (same crop and grid on both halves; `referenceOnly` shows just the reference) |
+| `set_zoom` | Procreate/Illustrator-style persistent viewport zoom (`{x, y, width, height}` or `{center, factor}`, pan with `{dx, dy}`, `{reset: true}`); immediately returns the magnified PNG and keeps `view_canvas` &amp; auto-views focused on the detail region while you paint |
+| `view_canvas` | View picture or one layer as PNG (automatically follows active `set_zoom`, or pass `full: true` / `crop`), with coordinate `grid`, symmetry/selection/pose `guides`, animation `onionSkin`, multi-frame `sheet`, or side-by-side `compare` with a reference (same crop and grid on both halves; `referenceOnly` shows just the reference) |
 | `save_canvas` / `save_svg` | Write flattened PNG (or `.svg` automatically) / export scalable layered vector SVG (`mode: auto|vector|raster`, `textAsPath`, `animated` CSS keyframes) |
 | `save_frames` / `save_animation` | Write numbered RGBA PNGs / animated WebP (`.webp`), looping APNG (`.png`), or animated GIF (`.gif`) |
 | `save_video` | Write the animation as an H.264 MP4 for Shorts, Reels and TikTok (`loops`, `scale`, `background`, optional `audio` muxing; needs `ffmpeg`) |
