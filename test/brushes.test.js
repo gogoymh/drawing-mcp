@@ -43,8 +43,8 @@ function striped() {
   return cv;
 }
 
-test('25 brushes, and the same stroke leaves a different mark with each one', () => {
-  assert.equal(Object.keys(BRUSHES).length, 25, `brushes: ${Object.keys(BRUSHES).join(', ')}`);
+test('26 brushes, and the same stroke leaves a different mark with each one', () => {
+  assert.equal(Object.keys(BRUSHES).length, 26, `brushes: ${Object.keys(BRUSHES).join(', ')}`);
   const sigs = new Map();
   for (const [name, brush] of Object.entries(BRUSHES)) {
     const cv = striped(), orig = cv.data.slice();

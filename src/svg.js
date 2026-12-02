@@ -1,5 +1,5 @@
 // Native zero-dependency SVG 1.1 exporter for layered RGBA/vector canvases and animations.
-import { layerPixels } from './canvas.js';
+import { layerPixels, generateScribbleSegments, shapeGeometry } from './canvas.js';
 import { catmullToBezierSegments } from './curves.js';
 import { encodePNG } from './png.js';
 import { layoutText } from './text.js';
@@ -326,6 +326,28 @@ export function exportCanvasSVG(canvas, opts = {}) {
     const opAttr = opacity < 0.999 ? ` opacity="${f(opacity)}"` : '';
     const r = Math.max(0.5, brush.size / 2);
 
+    // Scribble brush: opaque overlapping short round-capped strokes
+    if (brush.scribble) {
+      const subSegs = generateScribbleSegments(pts, brush, seed ?? brush.seed ?? 1);
+      if (!subSegs.length) return out;
+      const byWidth = new Map();
+      for (const [ax, ay, bx, by, rSub] of subSegs) {
+        const sw = f(rSub * 2);
+        let list = byWidth.get(sw);
+        if (!list) { list = []; byWidth.set(sw, list); }
+        list.push(`M${f(ax)} ${f(ay)}L${f(bx)} ${f(by)}`);
+      }
+      const opStrokeAttr = opacity < 0.999 ? ` stroke-opacity="${f(opacity)}"` : '';
+      if (byWidth.size === 1) {
+        const [[sw, list]] = byWidth.entries();
+        out.push(`<path d="${list.join('')}" fill="none" stroke="${hex}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"${opStrokeAttr}/>`);
+      } else {
+        const paths = [...byWidth.entries()].map(([sw, list]) => `<path d="${list.join('')}" stroke-width="${sw}"/>`).join('');
+        out.push(`<g fill="none" stroke="${hex}" stroke-linecap="round" stroke-linejoin="round"${opAttr}>${paths}</g>`);
+      }
+      return out;
+    }
+
     // Stamp-based brushes: dotted, splatter, sparkle
     if (brush.spacing) {
       const step = Math.max(1, brush.spacing * brush.size), star = brush.tip === 'star';
@@ -488,11 +510,16 @@ export function exportCanvasSVG(canvas, opts = {}) {
       if (op.outline) {
         const oCol = op.outlineColor || op.color;
         const oBrush = op.outlineBrush || op.brush;
-        const strokeOp = colorOpacity(oCol, oBrush?.opacity ?? 1);
-        const cap = oBrush?.tip === 'square' ? 'square' : 'round';
-        const dashAttr = oBrush?.dash ? ` stroke-dasharray="${f(oBrush.dash[0] * oBrush.size)} ${f(oBrush.dash[1] * oBrush.size)}"` : '';
-        const attrs = ` fill="none" stroke="${rgbHex(oCol)}" stroke-width="${f(oBrush?.size ?? 3)}" stroke-linecap="${cap}" stroke-linejoin="round"${dashAttr}${strokeOp < 0.999 ? ` stroke-opacity="${f(strokeOp)}"` : ''}`;
-        els.push(shapeElement(op.shape, op.args, attrs));
+        if (oBrush?.scribble) {
+          const g = shapeGeometry(op.shape, op.args, op.args.points);
+          els.push(...renderSingleStroke(g.outline, null, op, oBrush, oCol, op.seed));
+        } else {
+          const strokeOp = colorOpacity(oCol, oBrush?.opacity ?? 1);
+          const cap = oBrush?.tip === 'square' ? 'square' : 'round';
+          const dashAttr = oBrush?.dash ? ` stroke-dasharray="${f(oBrush.dash[0] * oBrush.size)} ${f(oBrush.dash[1] * oBrush.size)}"` : '';
+          const attrs = ` fill="none" stroke="${rgbHex(oCol)}" stroke-width="${f(oBrush?.size ?? 3)}" stroke-linecap="${cap}" stroke-linejoin="round"${dashAttr}${strokeOp < 0.999 ? ` stroke-opacity="${f(strokeOp)}"` : ''}`;
+          els.push(shapeElement(op.shape, op.args, attrs));
+        }
       }
       elementCount += els.length;
       return els;

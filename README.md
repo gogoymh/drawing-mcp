@@ -17,7 +17,7 @@ Watch it paint stroke by stroke, then export PNG, SVG, stickers or video.
 [![Node.js >= 18](https://img.shields.io/badge/Node.js-%E2%89%A5%2018-16a34a?style=flat-square&logo=node.js&logoColor=white)](package.json)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0-0d9488?style=flat-square)](package.json)
 [![MCP Tools](https://img.shields.io/badge/MCP-50%20Tools-7c3aed?style=flat-square)](#tools)
-[![Brushes](https://img.shields.io/badge/Brushes-25-ea580c?style=flat-square)](#brushes)
+[![Brushes](https://img.shields.io/badge/Brushes-26-ea580c?style=flat-square)](#brushes)
 
 **Works with** Claude · Codex · Antigravity · Grok · Muse · OpenClaw · Hermes — and any MCP client
 
@@ -33,7 +33,7 @@ When people draw, they don't get the picture in one go. They sketch, block in co
 
 | | |
 |---|---|
-| **🖌️ Real Studio Brushes &amp; Pressure** | 25 painterly brushes (`ink`, `oil`, `watercolor`, `charcoal`, `neon`, `smudge`…) with `[x, y, pressure]` curves and symmetry guides. Shapes are painted by hand, not stamped. |
+| **🖌️ Real Studio Brushes &amp; Pressure** | 26 painterly brushes (`ink`, `scribble`, `oil`, `watercolor`, `charcoal`, `neon`, `smudge`…) with `[x, y, pressure]` curves and symmetry guides. Shapes are painted by hand, not stamped. |
 | **👀 Live Preview &amp; Visual Feedback** | Every stroke streams live to a browser canvas over SSE. Click a spot or drag a box to leave feedback; the agent fixes it and returns before/after crops. |
 | **📐 Pure Vector SVG &amp; Global Text** | Export layered, zero-raster scalable SVGs (`save_svg`, live `/canvas.svg`) and render typography in **any script** — Latin, CJK, Arabic/RTL, Hindi, Thai, Cyrillic, Greek &amp; Emoji. |
 | **✨ Lighting, Textures &amp; 3D Pose Guides** | Paint luminous additive glows, beams, halos &amp; lens flares (`draw_light`), FBM organic textures (`draw_texture`), seeded petals/snow/rain/bokeh/branches and anime cumulus clouds (`draw_scatter`), and 3D-to-2D articulated character mannequin guides (`set_pose_guide`). |
@@ -169,7 +169,7 @@ flowchart LR
 
 1. **Set the stage.** `new_canvas` never stops to ask: leave out the size and it opens a 512×512 canvas.
 2. **Watch live.** `new_canvas` returns a local browser URL (`http://127.0.0.1:<port>/`) showing every stroke over SSE, the layer stack, active brush, and live `/canvas.svg`.
-3. **Paint in layers.** Background, rough forms, details, and lighting — with 25 brushes, pressure curves, symmetry &amp; 3D pose guides, additive lighting, procedural textures, seeded scatter, alpha lock, clipping masks, and 17 blend modes.
+3. **Paint in layers.** Background, rough forms, details, and lighting — with 26 brushes, pressure curves, symmetry &amp; 3D pose guides, additive lighting, procedural textures, seeded scatter, alpha lock, clipping masks, and 17 blend modes.
 4. **Critique &amp; refine.** `view_canvas` returns a PNG (with optional `crop`, `grid`, `guides`, `onionSkin`, or `sheet`) so the agent inspects its own work and refines with `erase`, `adjust_layer`, `undo` / `redo`. It never paints blind: after every 8 painting steps without a full look, and on export of unseen changes, the whole picture is attached to the reply at full resolution.
 5. **Point &amp; collaborate.** Click a spot or drag a box on the live preview to leave a comment. The agent reads it with `get_feedback`, fixes it, and resolves it with `resolve_feedback` — complete with before/after crops and a **Reopen** flow.
 6. **Export anywhere.** `save_canvas` (PNG), `save_svg` (layered scalable SVG), `save_animation` (WebP / APNG / GIF), `save_video` (H.264 MP4), or `save_timelapse` (GIF).
@@ -191,7 +191,7 @@ flowchart LR
 
 ## Brushes
 
-25 expressive brushes across five families — all supporting inline `size`, `opacity`, `hardness`, `taper`, `pressureOpacity`, nib `angle`, and per-point `[x, y, pressure]` sensitivity.
+26 expressive brushes across five families — all supporting inline `size`, `opacity`, `hardness`, `taper`, `pressureOpacity`, nib `angle`, `density`, `roughness`, `seed`, and per-point `[x, y, pressure]` sensitivity.
 
 <!-- brushes:start -->
 **Lines**
@@ -205,6 +205,7 @@ flowchart LR
 | <img src="assets/brush-calligraphy.png" width="200" alt="calligraphy brush sample"> | `calligraphy` | Flat nib at an angle: thick and thin strokes by direction. Lettering, elegant lines. |
 | <img src="assets/brush-dashed.png" width="200" alt="dashed brush sample"> | `dashed` | Dashed line. Seams, paths, cut lines, motion. |
 | <img src="assets/brush-dotted.png" width="200" alt="dotted brush sample"> | `dotted` | Row of round dots. Stitches, bead strings, trails. |
+| <img src="assets/brush-scribble.png" width="200" alt="scribble brush sample"> | `scribble` | Rough crayon outline of opaque overlapping short round strokes. |
 
 **Paint**
 
