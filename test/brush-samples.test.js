@@ -40,11 +40,11 @@ function brushTable() {
   }).join('\n\n');
 }
 
-test('README brush table lists all 25 brushes, each with its sample picture', () => {
+test('README brush table lists all 26 brushes, each with its sample picture', () => {
   const md = readFileSync(join(ROOT, 'README.md'), 'utf8');
   const block = md.slice(md.indexOf('<!-- brushes:start -->'), md.indexOf('<!-- brushes:end -->'));
   assert.ok(block.length > 100, 'README has the brushes block');
-  assert.equal(Object.keys(BRUSHES).length, 25);
+  assert.equal(Object.keys(BRUSHES).length, 26);
   for (const name of Object.keys(BRUSHES)) {
     assert.match(block, new RegExp(`\\| <img src="${samplePath(name)}"[^|]*\\| \`${name}\` \\|`), `row for ${name}`);
     assert.ok(existsSync(join(ROOT, samplePath(name))), `${samplePath(name)} exists`);

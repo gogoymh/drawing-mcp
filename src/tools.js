@@ -47,6 +47,9 @@ const inlinePaintProps = {
   hardness: { type: 'number', minimum: 0, maximum: 1, description: 'Optional brush edge hardness (0-1) for this call only' },
   taper: { type: 'number', minimum: 0, maximum: 1, description: 'Optional stroke end taper (0-1) for this call only' },
   pressureOpacity: { type: ['boolean', 'number'], description: 'Scale stroke opacity by point pressure (true or exponent 0-2)' },
+  density: { type: 'number', minimum: 0.05, maximum: 10, description: 'Optional stroke density multiplier for scribble brush (default 1)' },
+  roughness: { type: 'number', minimum: 0, maximum: 3, description: 'Optional edge and angle roughness for scribble brush (0-3, default 1)' },
+  seed: { type: 'integer', description: 'Optional deterministic random seed for textured/scribble strokes' },
   color: { ...colorSchema, description: 'Optional paint color for this call only (leaves selected color unchanged)' },
 };
 const shapeProps = {
@@ -179,7 +182,7 @@ export const TOOLS = [
   },
   {
     name: 'select_brush',
-    description: `Pick a brush from the paint app.\n${brushMenu()}\nOptional size (diameter px), opacity (0-1), hardness (0-1), angle, taper and pressureOpacity override its defaults. You can also pass brush/size/color/layer inline directly to stroke.`,
+    description: `Pick a brush from the paint app.\n${brushMenu()}\nOptional size (diameter px), opacity (0-1), hardness (0-1), angle, taper, pressureOpacity, density, roughness and seed override its defaults. You can also pass brush/size/color/layer/density/roughness/seed inline directly to stroke.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -190,6 +193,9 @@ export const TOOLS = [
         angle: { type: 'number', description: 'Nib angle in degrees for flat tips (calligraphy, highlighter)' },
         taper: { type: 'number', minimum: 0, maximum: 1, description: 'Thin both ends of each stroke (0 = none, 1 = long points)' },
         pressureOpacity: { type: ['boolean', 'number'], description: 'Scale opacity by Apple Pencil-style point pressure (true or exponent 0-2)' },
+        density: { type: 'number', minimum: 0.05, maximum: 10, description: 'Stroke density multiplier for scribble brush (default 1)' },
+        roughness: { type: 'number', minimum: 0, maximum: 3, description: 'Edge and direction roughness for scribble brush (0-3, default 1)' },
+        seed: { type: 'integer', description: 'Deterministic random seed for textured/scribble strokes' },
       },
       required: ['brush'],
     },
@@ -1007,8 +1013,8 @@ export class DrawingBoard {
     return parseColor(input, this.customPalette);
   }
 
-  selectBrush({ brush, size, opacity, hardness, angle, taper, pressureOpacity }) {
-    this.brush = makeBrush(brush, { size, opacity, hardness, angle, taper, pressureOpacity });
+  selectBrush({ brush, size, opacity, hardness, angle, taper, pressureOpacity, density, roughness, seed }) {
+    this.brush = makeBrush(brush, { size, opacity, hardness, angle, taper, pressureOpacity, density, roughness, seed });
     this.brushName = brush;
     return this.brush;
   }
@@ -1222,11 +1228,13 @@ export class DrawingBoard {
     const angle = allowBrushAngle ? a.angle : undefined;
     const brushName = a.brush ?? this.brushName;
     const brush = a.brush != null
-      ? makeBrush(a.brush, { size: a.size, opacity: a.opacity, hardness: a.hardness, angle, taper: a.taper, pressureOpacity: a.pressureOpacity })
-      : (a.size != null || a.opacity != null || a.hardness != null || angle != null || a.taper != null || a.pressureOpacity != null)
+      ? makeBrush(a.brush, { size: a.size, opacity: a.opacity, hardness: a.hardness, angle, taper: a.taper, pressureOpacity: a.pressureOpacity, density: a.density, roughness: a.roughness, seed: a.seed })
+      : (a.size != null || a.opacity != null || a.hardness != null || angle != null || a.taper != null || a.pressureOpacity != null || a.density != null || a.roughness != null || a.seed != null)
         ? { ...this.brush, ...(a.size != null && { size: +a.size }), ...(a.opacity != null && { opacity: +a.opacity }),
           ...(a.hardness != null && { hardness: +a.hardness }), ...(angle != null && { angle: +angle }),
-          ...(a.taper != null && { taper: +a.taper }), ...(a.pressureOpacity != null && { pressureOpacity: a.pressureOpacity }) }
+          ...(a.taper != null && { taper: +a.taper }), ...(a.pressureOpacity != null && { pressureOpacity: a.pressureOpacity }),
+          ...(a.density != null && { density: +a.density }), ...(a.roughness != null && { roughness: +a.roughness }),
+          ...(a.seed != null && { seed: Math.trunc(+a.seed) }) }
         : this.brush;
     const color = a.color != null ? this.parseColor(a.color) : this.color;
     return { brushName, brush, color };
@@ -1251,7 +1259,7 @@ export class DrawingBoard {
       case 'batch': return this.runBatch(a);
       case 'get_palette':
         return text(JSON.stringify({
-          brushes: Object.fromEntries(Object.entries(BRUSHES).map(([k, b]) => [k, { group: b.group, size: b.size, opacity: b.opacity, hardness: b.hardness, ...(b.tip && { tip: b.tip }), description: b.description }])),
+          brushes: Object.fromEntries(Object.entries(BRUSHES).map(([k, b]) => [k, { group: b.group, size: b.size, opacity: b.opacity, hardness: b.hardness, ...(b.tip && { tip: b.tip }), ...(b.density != null && { density: b.density }), ...(b.roughness != null && { roughness: b.roughness }), description: b.description }])),
           colors: PALETTE,
           customColors: this.customPalette,
           blendModes: BLEND_MODES,
@@ -1936,6 +1944,9 @@ export class DrawingBoard {
         if (before[i + 3] >= 128) { d[i] = before[i]; d[i + 1] = before[i + 1]; d[i + 2] = before[i + 2]; d[i + 3] = before[i + 3]; }
       }
     };
+    const explicitSeed = a.seed != null && Number.isFinite(+a.seed) ? Math.trunc(+a.seed) : brush.seed != null && Number.isFinite(+brush.seed) ? Math.trunc(+brush.seed) : null;
+    let seedIdx = 0;
+    const allocSeed = () => (explicitSeed != null ? (explicitSeed + seedIdx++ * 7919) | 0 : ++c.strokeCount);
     let totalStrokes = 0;
     const run = () => {
       if (join) before = c.data.slice();
@@ -1945,7 +1956,7 @@ export class DrawingBoard {
           const xfRaw = raw.map((s) => s.map(xf.mapPoint));
           const bAngle = (xf.reflect ? -(brush.angle ?? 45) : (brush.angle ?? 45)) + xf.rotateDeg;
           const xfBrush = { ...brush, angle: bAngle };
-          const seeds = xfClean.map(() => ++c.strokeCount);
+          const seeds = xfClean.map(allocSeed);
           if (lineColor) {
             const lb = inked(xfBrush);
             xfClean.forEach((s, k) => c.stroke(s, lb, lineColor, seeds[k]));
@@ -1959,7 +1970,7 @@ export class DrawingBoard {
       } else {
         const allClean = xforms.flatMap((xf) => clean.map((s) => s.map(xf.mapPoint)));
         const allRaw = xforms.flatMap((xf) => raw.map((s) => s.map(xf.mapPoint)));
-        const seeds = allClean.map(() => ++c.strokeCount);
+        const seeds = allClean.map(allocSeed);
         if (lineColor) {
           const lb = inked(brush);
           allClean.forEach((s, k) => c.stroke(s, lb, lineColor, seeds[k]));
@@ -2746,11 +2757,12 @@ export function bigHint(width, height) {
 }
 
 /** A brush from the table with the caller's overrides. */
-function makeBrush(name, { size, opacity, hardness, angle, taper, pressureOpacity } = {}) {
+function makeBrush(name, { size, opacity, hardness, angle, taper, pressureOpacity, density, roughness, seed } = {}) {
   const base = BRUSHES[name];
   if (!base) throw new Error(`Unknown brush "${name}". Choose one of: ${Object.keys(BRUSHES).join(', ')}`);
   return { ...base, ...(size != null && { size: +size }), ...(opacity != null && { opacity: +opacity }), ...(hardness != null && { hardness: +hardness }),
-    ...(angle != null && { angle: +angle }), ...(taper != null && { taper: +taper }), ...(pressureOpacity != null && { pressureOpacity }) };
+    ...(angle != null && { angle: +angle }), ...(taper != null && { taper: +taper }), ...(pressureOpacity != null && { pressureOpacity }),
+    ...(density != null && { density: +density }), ...(roughness != null && { roughness: +roughness }), ...(seed != null && { seed: Math.trunc(+seed) }) };
 }
 
 function compactPts(pts) {

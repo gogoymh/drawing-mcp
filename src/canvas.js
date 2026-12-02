@@ -35,6 +35,7 @@ export const BRUSHES = {
   calligraphy: { group: 'line', size: 10, opacity: 1, hardness: 0.9, tip: 'flat', angle: -45, aspect: 0.25, description: 'Flat nib at an angle: thick and thin strokes by direction. Lettering, elegant lines.' },
   dashed: { group: 'line', size: 3, opacity: 1, hardness: 0.9, dash: [3, 2], description: 'Dashed line. Seams, paths, cut lines, motion.' },
   dotted: { group: 'line', size: 5, opacity: 1, hardness: 0.9, spacing: 2, description: 'Row of round dots. Stitches, bead strings, trails.' },
+  scribble: { group: 'line', size: 7, opacity: 1, hardness: 0.95, scribble: true, density: 1, roughness: 1, description: 'Rough crayon outline of opaque overlapping short round strokes.' },
   marker: { group: 'paint', size: 12, opacity: 0.5, hardness: 0.85, description: 'Wide translucent stroke. Overlap within one stroke does not darken.' },
   highlighter: { group: 'paint', size: 16, opacity: 0.35, hardness: 1, tip: 'flat', angle: 90, aspect: 0.35, description: 'Chisel tip, very translucent. Glazes and color washes.' },
   brush: { group: 'paint', size: 10, opacity: 0.9, hardness: 0.4, description: 'Soft-edged paint brush.' },
@@ -232,6 +233,146 @@ function hash(x, y, seed) {
   let h = (x * 374761393 + y * 668265263 + seed * 2147483647) | 0;
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+const POP16 = new Uint8Array(65536);
+for (let i = 1; i < 65536; i++) POP16[i] = POP16[i >> 1] + (i & 1);
+
+function scribbleRand(i, ch, seed) {
+  let h = (Math.imul(i | 0, 374761393) ^ Math.imul(ch | 0, 668265263) ^ Math.imul(((seed | 0) + 0x9e3779b9) | 0, 2246822519)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/**
+ * Generate deterministic opaque short round-capped sub-strokes [x0, y0, x1, y1, rSub, pr] along `pts` for the scribble brush.
+ * Sub-stroke thickness = 20% of line width (rSub = 10%), length = 15%..60%, direction wobbles widely around path tangent,
+ * longitudinal spacing follows an aperiodic renewal process (no sawtooth/bead periodicity), and open ends round off naturally.
+ */
+export function generateScribbleSegments(pts, brush, seed = 1) {
+  if (!pts || !pts.length) return [];
+  const W = Math.max(1, +(brush.size ?? 7));
+  const density = Math.max(0.05, Math.min(10, Number.isFinite(+brush.density) ? +brush.density : 1));
+  const rough = Math.max(0, Math.min(3, Number.isFinite(+brush.roughness) ? +brush.roughness : 1));
+  const sInt = Math.trunc(Number.isFinite(+seed) ? +seed : 1) | 0;
+
+  let L = 0;
+  const cum = [0];
+  const tangents = [];
+  for (let i = 1; i < pts.length; i++) {
+    const dx = pts[i][0] - pts[i - 1][0], dy = pts[i][1] - pts[i - 1][1];
+    const l = Math.hypot(dx, dy);
+    L += l;
+    cum.push(L);
+    tangents.push(l > 1e-6 ? [dx / l, dy / l] : null);
+  }
+  let lastT = [1, 0];
+  for (let i = 0; i < tangents.length; i++) { if (tangents[i]) lastT = tangents[i]; else tangents[i] = lastT; }
+  for (let i = tangents.length - 1; i >= 0; i--) { if (pts[i + 1][0] !== pts[i][0] || pts[i + 1][1] !== pts[i][1]) lastT = tangents[i]; else tangents[i] = lastT; }
+
+  const out = [];
+  if (L < 1e-3) {
+    const count = Math.max(5, Math.round(14 * density));
+    const [cx, cy, pr = 1] = pts[0];
+    const wLoc = Math.max(1, W * pr), rSub = Math.max(0.25, wLoc * 0.10);
+    for (let k = 0; k < count; k++) {
+      const len = wLoc * (0.15 + 0.45 * (scribbleRand(k, 1, sInt) ** 1.3));
+      const ang = scribbleRand(k, 2, sInt) * Math.PI * 2;
+      const maxR = Math.max(0, 0.40 * wLoc - 0.45 * len);
+      const rad = Math.sqrt(scribbleRand(k, 3, sInt)) * maxR;
+      const aOff = scribbleRand(k, 4, sInt) * Math.PI * 2;
+      const mx = cx + Math.cos(aOff) * rad, my = cy + Math.sin(aOff) * rad;
+      const dx = Math.cos(ang) * len * 0.5, dy = Math.sin(ang) * len * 0.5;
+      out.push([mx - dx, my - dy, mx + dx, my + dy, rSub, pr]);
+    }
+    return out;
+  }
+
+  const isClosed = pts.length >= 3 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) <= Math.max(1, W * 0.25);
+  const taperLen = !isClosed && brush.taper > 0 ? Math.max(W, L * brush.taper * 0.5) : 0;
+  const cornerBlend = W * 0.32;
+  let segIdx = 0;
+  const sampleAt = (sRaw) => {
+    const s = Math.max(0, Math.min(L, sRaw));
+    while (segIdx < pts.length - 2 && cum[segIdx + 1] < s) segIdx++;
+    while (segIdx > 0 && cum[segIdx] > s) segIdx--;
+    const a = pts[segIdx], b = pts[segIdx + 1];
+    const s0 = cum[segIdx], s1 = cum[segIdx + 1], sl = s1 - s0;
+    const t = sl > 1e-6 ? (s - s0) / sl : 0;
+    const x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t;
+    const pr = (a[2] ?? 1) + ((b[2] ?? 1) - (a[2] ?? 1)) * t;
+    let [tx, ty] = tangents[segIdx];
+    const blendR = Math.min(cornerBlend, sl * 0.45);
+    if (blendR > 1e-4) {
+      if (s - s0 < blendR && (segIdx > 0 || isClosed)) {
+        const prevT = tangents[segIdx > 0 ? segIdx - 1 : tangents.length - 1];
+        const w = 0.5 * (1 - (s - s0) / blendR);
+        tx = tx * (1 - w) + prevT[0] * w;
+        ty = ty * (1 - w) + prevT[1] * w;
+      } else if (s1 - s < blendR && (segIdx < tangents.length - 1 || isClosed)) {
+        const nextT = tangents[segIdx < tangents.length - 1 ? segIdx + 1 : 0];
+        const w = 0.5 * (1 - (s1 - s) / blendR);
+        tx = tx * (1 - w) + nextT[0] * w;
+        ty = ty * (1 - w) + nextT[1] * w;
+      }
+      const tl = Math.hypot(tx, ty);
+      if (tl > 1e-6) { tx /= tl; ty /= tl; } else { [tx, ty] = tangents[segIdx]; }
+    }
+    return { x, y, tx, ty, pr };
+  };
+
+  const strokesPerW = 16 * density;
+  const meanStep = W / strokesPerW;
+  const sPad = isClosed ? 0 : W * 0.20;
+  const sStart = -sPad, sEnd = L + sPad;
+  const rCap = W * 0.36;
+  let s = sStart + scribbleRand(0, 0, sInt) * meanStep;
+  let k = 0;
+  while (s <= sEnd && k < 250000) {
+    const uStep = Math.max(0.03, Math.min(0.995, scribbleRand(k, 1, sInt)));
+    const sLookup = isClosed ? ((s % L) + L) % L : s;
+    const { x, y, tx, ty, pr } = sampleAt(sLookup);
+    const taperMul = taperLen ? Math.sqrt(Math.max(0.04, Math.min(1, Math.max(0, s) / taperLen, Math.max(0, L - s) / taperLen))) : 1;
+    const wLoc = Math.max(1, W * pr * taperMul);
+    const rSub = Math.max(0.25, wLoc * 0.10);
+    const len = wLoc * (0.15 + 0.45 * (scribbleRand(k, 2, sInt) ** 1.3));
+
+    const zAng = scribbleRand(k, 3, sInt) * 2 - 1;
+    const maxAngle = Math.min(Math.PI * 0.5, 1.40 * rough);
+    const dTheta = (zAng < 0 ? -1 : 1) * (Math.abs(zAng) ** 1.65) * maxAngle;
+    const ca = Math.cos(dTheta), sa = Math.sin(dTheta);
+    const dirX = tx * ca - ty * sa, dirY = tx * sa + ty * ca;
+
+    let capScale = 1;
+    if (!isClosed && !taperLen) {
+      if (s < rCap) {
+        const u = Math.min(1, Math.max(0, (rCap - s) / (rCap + sPad)));
+        capScale = Math.sqrt(Math.max(0.05, 1 - u * u));
+      } else if (s > L - rCap) {
+        const u = Math.min(1, Math.max(0, (s - (L - rCap)) / (rCap + sPad)));
+        capScale = Math.sqrt(Math.max(0.05, 1 - u * u));
+      }
+    }
+
+    const spread = 0.28 + 0.13 * Math.min(2.2, rough);
+    const halfSpan = Math.max(wLoc * 0.02, wLoc * spread * capScale - 0.48 * len * Math.abs(sa));
+    const uOff = scribbleRand(k, 4, sInt) * 2 - 1;
+    const fray = rough > 0 && scribbleRand(k, 5, sInt) < 0.16 * Math.min(2, rough)
+      ? 1 + 0.16 * rough * scribbleRand(k, 6, sInt)
+      : 1;
+    const vOff = uOff * halfSpan * fray;
+
+    const sJit = (scribbleRand(k, 7, sInt) - 0.5) * meanStep * 1.1;
+    const nx = -ty, ny = tx;
+    const mx = x + tx * sJit + nx * vOff;
+    const my = y + ty * sJit + ny * vOff;
+    const hx = dirX * len * 0.5, hy = dirY * len * 0.5;
+    out.push([mx - hx, my - hy, mx + hx, my + hy, rSub, pr]);
+
+    s += meanStep * (-Math.log(uStep)) * Math.max(0.35, pr * taperMul);
+    k++;
+  }
+  return out;
 }
 
 export const MAX_LAYERS = 32;
@@ -866,18 +1007,20 @@ export class Canvas {
     });
     const r = Math.max(0.5, brush.size / 2);
     const glowR = brush.glow ? r * (1 + 2 * brush.glow) : r;
-    const pad = (brush.spacing ? r + (brush.scatter || 0) * brush.size : glowR) + 1;
+    const scribblePad = brush.scribble ? brush.size * (0.65 + 0.25 * Math.max(0, +(brush.roughness ?? 1) - 1)) + 2 : 0;
+    const pad = (brush.scribble ? scribblePad : brush.spacing ? r + (brush.scatter || 0) * brush.size : glowR) + 1;
     const x0 = Math.max(0, Math.floor(Math.min(...pts.map((p) => p[0])) - pad));
     const y0 = Math.max(0, Math.floor(Math.min(...pts.map((p) => p[1])) - pad));
     const x1 = Math.min(this.width, Math.ceil(Math.max(...pts.map((p) => p[0])) + pad));
     const y1 = Math.min(this.height, Math.ceil(Math.max(...pts.map((p) => p[1])) + pad));
     const segs = pts.length === 1 ? [[pts[0], pts[0]]] : pts.slice(1).map((p, i) => [pts[i], p]);
-    const seed = seedOverride ?? ++this.strokeCount;
+    const seed = seedOverride ?? brush.seed ?? ++this.strokeCount;
     if (x1 <= x0 || y1 <= y0) return 0;
     const w = x1 - x0, h = y1 - y0, n = w * h;
-    const m = { mask: new Float32Array(n), x0, y0, w, h, segs, hasPressure,
+    const m = { mask: new Float32Array(n), x0, y0, w, h, pts, segs, hasPressure,
       u: brush.rainbow ? new Float32Array(n) : null, seg: brush.mode === 'smudge' ? new Int32Array(n).fill(-1) : null, core: brush.glow ? new Float32Array(n) : null };
-    if (brush.spacing) this.stampMask(m, brush, r, seed);
+    if (brush.scribble) this.scribbleMask(m, brush, seed);
+    else if (brush.spacing) this.stampMask(m, brush, r, seed);
     else this.sweepMask(m, brush, r, glowR);
     const { mask } = m;
     if (brush.spray) for (let i = 0; i < n; i++) if (mask[i] > 0 && hash(x0 + (i % w), y0 + ((i / w) | 0), seed) > brush.spray) mask[i] = 0;
@@ -1056,6 +1199,84 @@ export class Canvas {
         }
       }
     });
+  }
+
+  /** Exact 4x4 subpixel union of opaque round-capped short capsules for the scribble brush (no alpha-grain texture). */
+  scribbleMask(m, brush, seed) {
+    const { mask, x0, y0, w, h, pts, hasPressure } = m;
+    const subSegs = generateScribbleSegments(pts, brush, seed);
+    if (!subSegs.length) return;
+    const n = w * h;
+    const bits = new Uint16Array(n);
+    const pOp = brush.pressureOpacity && hasPressure ? (typeof brush.pressureOpacity === 'number' ? brush.pressureOpacity : 1) : 0;
+    const prScale = pOp > 0 ? new Float32Array(n) : null;
+    const x1 = x0 + w, y1 = y0 + h;
+
+    for (let i = 0; i < subSegs.length; i++) {
+      const [ax, ay, bx, by, rSub, pr] = subSegs[i];
+      const reach = rSub + 0.55;
+      const sx0 = Math.max(x0, Math.floor(Math.min(ax, bx) - reach));
+      const sx1 = Math.min(x1, Math.ceil(Math.max(ax, bx) + reach));
+      const sy0 = Math.max(y0, Math.floor(Math.min(ay, by) - reach));
+      const sy1 = Math.min(y1, Math.ceil(Math.max(ay, by) + reach));
+      if (sx1 <= sx0 || sy1 <= sy0) continue;
+      const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+      const invLen2 = len2 > 1e-8 ? 1 / len2 : 0;
+      const r2 = rSub * rSub;
+      const outR2 = (rSub + 0.54) * (rSub + 0.54);
+      const inR2 = rSub > 0.54 ? (rSub - 0.54) * (rSub - 0.54) : -1;
+      const opMul = pOp > 0 ? Math.max(0.05, Math.min(1, pr ** pOp)) : 1;
+
+      for (let y = sy0; y < sy1; y++) {
+        const rowOff = (y - y0) * w - x0;
+        const pyMid = y + 0.5;
+        for (let x = sx0; x < sx1; x++) {
+          const mi = rowOff + x;
+          let m16 = bits[mi];
+          if (m16 === 0xffff && (!prScale || prScale[mi] >= opMul)) continue;
+          const pxMid = x + 0.5;
+          let tMid = invLen2 ? ((pxMid - ax) * dx + (pyMid - ay) * dy) * invLen2 : 0;
+          if (tMid < 0) tMid = 0; else if (tMid > 1) tMid = 1;
+          const oxMid = pxMid - (ax + tMid * dx), oyMid = pyMid - (ay + tMid * dy);
+          const dMid2 = oxMid * oxMid + oyMid * oyMid;
+          if (dMid2 > outR2) continue;
+          if (dMid2 <= inR2) {
+            bits[mi] = 0xffff;
+            if (prScale && opMul > prScale[mi]) prScale[mi] = opMul;
+            continue;
+          }
+          for (let sy = 0; sy < 4; sy++) {
+            const py = y + (sy + 0.5) * 0.25;
+            for (let sx = 0; sx < 4; sx++) {
+              const bit = 1 << ((sy << 2) | sx);
+              if (m16 & bit) continue;
+              const px = x + (sx + 0.5) * 0.25;
+              let t = invLen2 ? ((px - ax) * dx + (py - ay) * dy) * invLen2 : 0;
+              if (t < 0) t = 0; else if (t > 1) t = 1;
+              const ox = px - (ax + t * dx), oy = py - (ay + t * dy);
+              if (ox * ox + oy * oy <= r2) m16 |= bit;
+            }
+          }
+          bits[mi] = m16;
+          if (prScale && m16 && opMul > prScale[mi]) prScale[mi] = opMul;
+        }
+      }
+    }
+
+    const aliased = !!brush.aliased;
+    const hard = clamp01(brush.hardness ?? 0.95);
+    const lo = Math.round(hard * 2.5);
+    const hi = Math.max(lo + 1, Math.round(16 - hard * 7.5));
+    const invSpan = 1 / (hi - lo);
+    for (let i = 0; i < n; i++) {
+      const k = POP16[bits[i]];
+      if (!k) continue;
+      let c;
+      if (aliased) c = k >= 8 ? 1 : 0;
+      else c = k <= lo ? 0 : k >= hi ? 1 : (k - lo) * invSpan;
+      if (prScale) c *= prScale[i];
+      mask[i] = c;
+    }
   }
 
   /** Paint a mask whose color changes per pixel: rainbow bands across the stroke, or a white-hot core inside a glow. */
