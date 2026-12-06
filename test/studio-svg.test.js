@@ -8,7 +8,7 @@ import { decodePNG } from '../src/png.js';
 
 const ok = (r) => { assert.ok(!r.isError, r.content?.[0]?.text); return r; };
 const txt = (r) => ok(r).content.at(-1).text;
-const tmp = () => mkdtempSync(join(tmpdir(), 'dm-procreate-'));
+const tmp = () => mkdtempSync(join(tmpdir(), 'dm-studio-'));
 
 test('save_svg exports scalable layered vector SVG (shapes, curves, pressure ribbons, gradients, text, masks, filters, blend modes) + preview /canvas.svg', async () => {
   const dir = tmp(), c = await connect();
@@ -131,7 +131,7 @@ test('save_svg animated=true exports looping CSS-keyframe animated SVG', async (
   } finally { c.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('Apple Pencil pressure strokes, Drawing Assist symmetry, and non-destructive guides overlay', async () => {
+test('pressure strokes, symmetry guides, and non-destructive guides overlay', async () => {
   const c = await connect({ env: { DRAWING_MCP_PREVIEW: '0' } });
   try {
     txt(await c.call('new_canvas', { width: 100, height: 100, subject: 'pressure-sym' }));
@@ -177,7 +177,7 @@ test('Apple Pencil pressure strokes, Drawing Assist symmetry, and non-destructiv
   } finally { c.close(); }
 });
 
-test('Procreate color studio: HSL colors, pick_color eyedropper, manage_palette swatches, harmonies and paint mixing', async () => {
+test('color studio: HSL colors, pick_color eyedropper, manage_palette swatches, harmonies and paint mixing', async () => {
   const c = await connect({ env: { DRAWING_MCP_PREVIEW: '0' } });
   try {
     txt(await c.call('new_canvas', { width: 40, height: 40, subject: 'colors', background: 'hsl(210, 80%, 50%)' }));
@@ -228,7 +228,7 @@ test('layer stack mastery: move_layer, duplicate_layer, 17 blend modes, referenc
     const layers = JSON.parse(txt(await c.call('get_palette'))).current.layers.map((l) => l.name);
     assert.deepEqual(layers, ['Background', 'color', 'lineart']);
 
-    // Reference-layer ColorDrop fill on 'color' layer using 'lineart' boundaries + expand=1!
+    // Reference-layer fill on 'color' layer using 'lineart' boundaries + expand=1!
     txt(await c.call('fill', { x: 40, y: 40, referenceLayer: 'lineart', expand: 1, color: '#ff8899', layer: 'color' }));
     assert.deepEqual(await c.pixel(40, 40, 'color'), [255, 136, 153, 255], 'center filled on color layer');
     assert.deepEqual(await c.pixel(5, 5, 'color'), [0, 0, 0, 0], 'did not bleed outside lineart boundary');
@@ -238,7 +238,7 @@ test('layer stack mastery: move_layer, duplicate_layer, 17 blend modes, referenc
     txt(await c.call('duplicate_layer', { layer: 'lineart', name: 'lineart-dup' }));
     assert.equal(JSON.parse(txt(await c.call('get_palette'))).current.layers.length, 4);
 
-    // Test new Procreate blend modes: color_dodge, difference, luminosity, color
+    // Test blend modes: color_dodge, difference, luminosity, color
     txt(await c.call('add_layer', { name: 'fx-diff', blendMode: 'difference' }));
     txt(await c.call('stroke', { points: [[5, 5]], brush: 'pixel', size: 10, color: '#ffffff' }));
     assert.deepEqual(await c.pixel(5, 5), [0, 0, 0, 255], 'white difference over white yields black');
@@ -261,7 +261,7 @@ test('layer stack mastery: move_layer, duplicate_layer, 17 blend modes, referenc
 
     // Text bounds bug fix: get_layer reports real text width/height, not single anchor point
     txt(await c.call('add_layer', { name: 'title' }));
-    txt(await c.call('draw_text', { text: 'PROCREATE', x: 10, y: 10, size: 12, color: 'black' }));
+    txt(await c.call('draw_text', { text: 'STUDIO', x: 10, y: 10, size: 12, color: 'black' }));
     const tb = JSON.parse(txt(await c.call('get_layer', { layer: 'title' }))).bounds;
     assert.ok(tb.x1 - tb.x0 > 30 && tb.y1 - tb.y0 >= 10, `text bounds cover full block: ${JSON.stringify(tb)}`);
   } finally { c.close(); }

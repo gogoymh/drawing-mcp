@@ -1,4 +1,4 @@
-// Color math (HSL, hex, harmony ramps, gamma-aware mixing) and Procreate-style RGBA layer adjustments.
+// Color math (HSL, hex, harmony ramps, gamma-aware mixing) and RGBA layer adjustments.
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const clamp255 = (v) => Math.max(0, Math.min(255, Math.round(v)));
@@ -248,7 +248,7 @@ export function colorHarmony(rgba, scheme = 'shading', opts = {}) {
       make('lightest', h, clamp(s - 14, 0, 100), clamp(l + 30, 14, 97)),
     ];
   }
-  // 'shading': illustrator hue-shifting (shift shadows slightly toward cool blue/purple 240°, highlights toward warm yellow 50°).
+  // 'shading': painterly hue-shifting (shift shadows slightly toward cool blue/purple 240°, highlights toward warm yellow 50°).
   const shiftToward = (deg, target, amt) => {
     const diff = (((target - deg) % 360) + 540) % 360 - 180;
     return deg + diff * amt;
@@ -344,7 +344,7 @@ function noiseHash(x, y, c) {
 }
 
 /**
- * Apply Procreate-style adjustments (blur, hue/sat/light, brightness/contrast, temperature, grayscale, invert, posterize, noise, gradientMap)
+ * Apply color and filter adjustments (blur, hue/sat/light, brightness/contrast, temperature, grayscale, invert, posterize, noise, gradientMap)
  * to an RGBA pixel buffer. Honors optional selection mask (Float32Array 0..1 per pixel) and alphaLock.
  */
 export function adjustPixels(src, W, H, opts = {}, selection = null, alphaLock = false) {

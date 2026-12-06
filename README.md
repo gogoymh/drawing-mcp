@@ -296,7 +296,7 @@ flowchart LR
 | `copy_layer` / `transform_layer` | Copy layers across frames / shift, scale, `flipX`/`flipY`, rotate or edge-wrap held strokes without blur |
 | `merge_layers` / `delete_layer` | Merge down (`all: true` to flatten) / drop a layer |
 | `undo` / `redo` | Step backward or forward (up to 30 levels, layer &amp; canvas actions included) |
-| `set_zoom` | Procreate/Illustrator-style persistent viewport zoom (`{x, y, width, height}` or `{center, factor}`, pan with `{dx, dy}`, `{reset: true}`); immediately returns the magnified PNG and keeps `view_canvas` &amp; auto-views focused on the detail region while you paint |
+| `set_zoom` | Persistent viewport zoom (`{x, y, width, height}` or `{center, factor}`, pan with `{dx, dy}`, `{reset: true}`); immediately returns the magnified PNG and keeps `view_canvas` &amp; auto-views focused on the detail region while you paint |
 | `view_canvas` | View picture or one layer as PNG (automatically follows active `set_zoom`, or pass `full: true` / `crop`), with coordinate `grid`, symmetry/selection/pose `guides`, animation `onionSkin`, multi-frame `sheet`, or side-by-side `compare` with a reference (same crop and grid on both halves; `referenceOnly` shows just the reference) |
 | `save_canvas` / `save_svg` | Write flattened PNG (or `.svg` automatically) / export scalable layered vector SVG (`mode: auto|vector|raster`, `textAsPath`, `animated` CSS keyframes) |
 | `save_frames` / `save_animation` | Write numbered RGBA PNGs / animated WebP (`.webp`), looping APNG (`.png`), or animated GIF (`.gif`) |
