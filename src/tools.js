@@ -211,7 +211,7 @@ export const TOOLS = [
   },
   {
     name: 'pick_color',
-    description: 'Eyedropper (Procreate color picker): sample the RGBA color at (x, y) — optionally averaged over a radius — from the composited picture or a single layer. Selects it as the active color by default and can save it as a named swatch.',
+    description: 'Eyedropper color picker: sample the RGBA color at (x, y) — optionally averaged over a radius — from the composited picture or a single layer. Selects it as the active color by default and can save it as a named swatch.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -227,7 +227,7 @@ export const TOOLS = [
   },
   {
     name: 'manage_palette',
-    description: 'Procreate color palette & harmony studio: save named custom swatches, mix two colors, generate painter color harmonies ("shading", "hue_shifted", "complementary", "analogous", "triadic", "split_complementary", "tetradic", "monochromatic"), or inspect/load curated dark-to-bright painterly shading & lighting ramps ("ramps" lists presets like fire, sunset, ice, water, forest, sakura, twilight, gold, skin_warm; "ramp" loads a preset or generates a hue-shifted ramp from a base color).',
+    description: 'Color palette & harmony studio: save named custom swatches, mix two colors, generate painter color harmonies ("shading", "hue_shifted", "complementary", "analogous", "triadic", "split_complementary", "tetradic", "monochromatic"), or inspect/load curated dark-to-bright painterly shading & lighting ramps ("ramps" lists presets like fire, sunset, ice, water, forest, sakura, twilight, gold, skin_warm; "ramp" loads a preset or generates a hue-shifted ramp from a base color).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -252,7 +252,7 @@ export const TOOLS = [
   },
   {
     name: 'set_symmetry',
-    description: 'Procreate Drawing Assist symmetry guide: automatically mirrors or rotates subsequent stroke and erase calls across vertical, horizontal, quadrant, or N-fold radial (kaleidoscope) axes. Pass mode="off" to disable, or symmetry=false on an individual draw call to paint one asymmetric detail.',
+    description: 'Symmetry guide: automatically mirrors or rotates subsequent stroke and erase calls across vertical, horizontal, quadrant, or N-fold radial (kaleidoscope) axes. Pass mode="off" to disable, or symmetry=false on an individual draw call to paint one asymmetric detail.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -293,7 +293,7 @@ export const TOOLS = [
   },
   {
     name: 'stroke',
-    description: 'Paint by dragging a brush through points. Points can be [x, y] or Apple Pencil-style [x, y, pressure] (pressure 0.05-1 modulates width and optional pressureOpacity). Pass smooth=true for a smooth Catmull-Rom spline (a point given twice in a row stays a sharp corner), curve="quadratic"|"cubic" for Bezier control points, and closed=true to loop a stroke back to its start (ideal before ColorDrop fill). Or pass shape instead of points to run the brush once around an ellipse, rectangle, rounded_rectangle or arc (QuickShape: iris rings, buttons, wheels, frames). Honors active symmetry guide unless symmetry=false. Optional inline brush, size, opacity, hardness, angle, taper, color and layer apply to this call only.',
+    description: 'Paint by dragging a brush through points. Points can be [x, y] or Apple Pencil-style [x, y, pressure] (pressure 0.05-1 modulates width and optional pressureOpacity). Pass smooth=true for a smooth Catmull-Rom spline (a point given twice in a row stays a sharp corner), curve="quadratic"|"cubic" for Bezier control points, and closed=true to loop a stroke back to its start (ideal before reference-layer fill). Or pass shape instead of points to run the brush once around an ellipse, rectangle, rounded_rectangle or arc (ideal for iris rings, buttons, wheels, frames). Honors active symmetry guide unless symmetry=false. Optional inline brush, size, opacity, hardness, angle, taper, color and layer apply to this call only.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -486,7 +486,7 @@ export const TOOLS = [
   },
   {
     name: 'fill',
-    description: 'Paint bucket (Procreate ColorDrop): fill the connected area around (x, y) within tolerance (0-255). Pass referenceLayer (e.g. "lineart") or sampleAll=true to color cleanly on a layer underneath lineart without touching the ink, expand (1-8 px) to tuck paint under anti-aliased edges, and closeGaps (px) when the outline was drawn by hand and its lines may not quite meet. The reply warns when the paint spilled out to the canvas edges.',
+    description: 'Paint bucket: fill the connected area around (x, y) within tolerance (0-255). Pass referenceLayer (e.g. "lineart") or sampleAll=true to color cleanly on a layer underneath lineart without touching the ink, expand (1-8 px) to tuck paint under anti-aliased edges, and closeGaps (px) when the outline was drawn by hand and its lines may not quite meet. The reply warns when the paint spilled out to the canvas edges.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -528,7 +528,7 @@ export const TOOLS = [
   },
   {
     name: 'set_selection',
-    description: 'Procreate Selection mask: confine subsequent strokes, shapes, gradients, fills, erasures and adjustments to a shape, a layer alpha silhouette (fromLayer), or a Magic Wand region (magicWand). Supports feathering, add/subtract/intersect combining, invert=true, and clear=true.',
+    description: 'Selection mask: confine subsequent strokes, shapes, gradients, fills, erasures and adjustments to a shape, a layer alpha silhouette (fromLayer), or a Magic Wand region (magicWand). Supports feathering, add/subtract/intersect combining, invert=true, and clear=true.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -556,7 +556,7 @@ export const TOOLS = [
   },
   {
     name: 'adjust_layer',
-    description: 'Procreate Adjustments: adjust hue (-180..180), saturation (-100..100), lightness (-100..100), brightness (-100..100), contrast (-100..100), temperature (-100..100), Gaussian blur (0..64 px), noise (0..100), grayscale, invert, posterize (2..32), or gradientMap (smooth tonal color grading along a preset ramp like "sunset"/"ice"/"twilight" or custom color list), with optional allFrames=true. Honors active selection and alphaLock.',
+    description: 'Layer adjustments: adjust hue (-180..180), saturation (-100..100), lightness (-100..100), brightness (-100..100), contrast (-100..100), temperature (-100..100), Gaussian blur (0..64 px), noise (0..100), grayscale, invert, posterize (2..32), or gradientMap (smooth tonal color grading along a preset ramp like "sunset"/"ice"/"twilight" or custom color list), with optional allFrames=true. Honors active selection and alphaLock.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -606,7 +606,7 @@ export const TOOLS = [
   },
   {
     name: 'add_layer',
-    description: `Add an empty transparent layer above the active one and make it active. Supports 17 Procreate blendMode options (${BLEND_MODES.join(', ')}), alphaLock (paint stays inside existing pixels) and clipToBelow (clip mask to the layer below).`,
+    description: `Add an empty transparent layer above the active one and make it active. Supports 17 blendMode options (${BLEND_MODES.join(', ')}), alphaLock (paint stays inside existing pixels) and clipToBelow (clip mask to the layer below).`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -750,7 +750,7 @@ export const TOOLS = [
   },
   {
     name: 'transform_canvas',
-    description: 'Procreate Canvas Actions: flip the whole canvas horizontally/vertically (great for checking proportions!), rotate 90/180/270 degrees, crop to a sub-rectangle, or resize (mode="scale" resizes art cleanly; mode="canvas" expands/shrinks canvas edges around anchor). Undoable in one step.',
+    description: 'Canvas actions: flip the whole canvas horizontally/vertically (great for checking proportions!), rotate 90/180/270 degrees, crop to a sub-rectangle, or resize (mode="scale" resizes art cleanly; mode="canvas" expands/shrinks canvas edges around anchor). Undoable in one step.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -844,12 +844,12 @@ export const TOOLS = [
   },
   {
     name: 'redo',
-    description: 'Redo the last undone action (three-finger tap in Procreate).',
+    description: 'Redo the last undone action.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'set_zoom',
-    description: 'Zoom into a canvas region like Procreate or Illustrator so you can see fine details as a magnified PNG image and keep painting there. Pass a box ({x, y, width, height}), a center + magnification ({center: [x, y], factor: 4}), pan an active zoom ({dx, dy} or a new center), or zoom back out to the full canvas ({reset: true} or factor=1). Immediately returns the zoomed-in PNG image and active bounds; while zoomed in, view_canvas() and periodic auto-views show the zoomed region automatically.',
+    description: 'Zoom into a canvas region so you can see fine details as a magnified PNG image and keep painting there. Pass a box ({x, y, width, height}), a center + magnification ({center: [x, y], factor: 4}), pan an active zoom ({dx, dy} or a new center), or zoom back out to the full canvas ({reset: true} or factor=1). Immediately returns the zoomed-in PNG image and active bounds; while zoomed in, view_canvas() and periodic auto-views show the zoomed region automatically.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1966,7 +1966,7 @@ export class DrawingBoard {
   strokeTool(a) {
     const c = this.requireCanvas();
     let list = a.strokes || (a.points ? [a.points] : null);
-    // QuickShape: the brush runs once around the shape; the outline is already dense and closed, so it is used as it is.
+    // Shape stroke: the brush runs once around the shape; the outline is already dense and closed, so it is used as it is.
     const quick = a.shape != null && !list;
     if (quick) {
       if (!STROKE_SHAPES.includes(a.shape)) throw new Error(`stroke shape must be one of: ${STROKE_SHAPES.join(', ')} (for a polygon pass points with closed=true)`);

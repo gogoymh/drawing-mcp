@@ -573,7 +573,7 @@ export class Canvas {
     return at;
   }
 
-  /** Apply Procreate-style color/filter adjustments (HSL, contrast, blur, noise, invert, grayscale, posterize, gradientMap) to a layer. */
+  /** Apply color/filter adjustments (HSL, contrast, blur, noise, invert, grayscale, posterize, gradientMap) to a layer. */
   adjustLayer(ref, opts = {}) {
     const i = this.layerIndex(ref), l = this.layers[i];
     this.snapshot(false);
@@ -1633,7 +1633,7 @@ export class Canvas {
       }
       report.edges = l + r + t + b;
     }
-    // Optional anti-alias halo expansion (1..8 px) for clean ColorDrop coloring under lineart layers.
+    // Optional anti-alias halo expansion (1..8 px) for clean reference-layer coloring under lineart layers.
     const expSteps = Math.max(0, Math.min(8, Math.round(+expand || 0)));
     if (expSteps > 0 && region.length) {
       let frontier = region.slice();

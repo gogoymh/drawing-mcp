@@ -12,4 +12,4 @@ Describe the studio capability or MCP tool improvement.
 How would an AI agent or human collaborator use this while painting?
 
 ## Additional Context
-Screenshots, Procreate comparisons, or API sketches are welcome.
+Screenshots, reference comparisons, or API sketches are welcome.

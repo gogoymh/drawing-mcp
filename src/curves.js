@@ -220,7 +220,7 @@ export function catmullToBezierSegments(points, closed = false, tension = 0.5) {
 }
 
 /**
- * Build a list of symmetry point-transform descriptors for Procreate Drawing Assist.
+ * Build a list of symmetry point-transform descriptors for symmetry guides.
  * Each descriptor has { mapPoint(pt), rotateDeg, reflect }. The first is always identity.
  */
 export function symmetryTransforms(sym, W, H) {
