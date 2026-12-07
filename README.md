@@ -338,3 +338,7 @@ Logs go to `stderr`; `stdout` carries only JSON-RPC. See [CONTRIBUTING.md](CONTR
 ## License
 
 Released under the [MIT License](LICENSE) © 2026 gogoymh.
+
+---
+
+Made by [Goyo Drive](https://goyodrive.com/).
